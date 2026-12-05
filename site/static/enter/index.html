@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Enter results · Latchmere 5-a-side</title>
+<link rel="stylesheet" href="/assets/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
+</head>
+<body>
+<header class="site">
+  <div class="bar">
+    <a class="brand" href="/">Latchmere 5-a-side</a>
+    <label class="season-pick"><span class="sr">Season</span><select id="season"></select></label>
+  </div>
+  <nav class="tabs"><a href="/">Table</a><a href="/enter/" aria-current="page">Enter results</a></nav>
+</header>
+<main>
+  <h1>Enter results</h1>
+  <p class="sub" id="who">Loading…</p>
+  <div id="status"></div>
+
+  <form id="form" hidden>
+    <div class="card">
+      <div class="row">
+        <div class="field"><label for="date">Date</label><input type="date" id="date" required></div>
+        <div class="field"><label for="night-pick">Or open a saved night</label>
+          <select id="night-pick"><option value="">Choose…</option></select></div>
+      </div>
+      <label class="row note"><input type="checkbox" id="not-five"> Not 5 a side (teams can have 1 to 8 players)</label>
+      <div id="night-note"></div>
+    </div>
+
+    <div id="games"></div>
+
+    <div class="card" id="multi-opts" hidden>
+      <label class="row note"><input type="checkbox" id="bonus" checked> Give a 0–0 bonus (a draw, +0.5) to each regular who played in more than one game</label>
+    </div>
+
+    <div class="row">
+      <button type="button" class="btn" id="add-game">+ Add another game</button>
+    </div>
+
+    <div class="row">
+      <button type="button" class="btn" id="new-player">Add new player to the list</button>
+      <button type="submit" class="btn primary">Review</button>
+    </div>
+  </form>
+
+  <div class="card" id="review" hidden>
+    <h2 style="margin-top:0">Check before saving</h2>
+    <p id="review-summary"></p>
+    <p class="note">These rows will be written to <code id="review-file"></code>:</p>
+    <pre class="preview" id="review-lines"></pre>
+    <label class="row" id="replace-row" hidden><input type="checkbox" id="replace"> Replace the results already saved for this night</label>
+    <div class="row">
+      <button type="button" class="btn" id="back">Back</button>
+      <button type="button" class="btn primary" id="save">Save</button>
+    </div>
+  </div>
+
+  <h2>Data warnings</h2>
+  <p class="note">From the last build. They don't stop the site publishing, but are worth a look.</p>
+  <div id="warnings"><p class="note">Loading…</p></div>
+
+  <details class="card">
+    <summary><b>Start a new season</b></summary>
+    <p class="note">Creates the next season's CSV with blank fixtures for 52 weeks, starting on the date you pick.
+      The site switches to the new season once its first result is in.</p>
+    <div class="row">
+      <div class="field"><label for="first-date">First game</label><input type="date" id="first-date"></div>
+      <button type="button" class="btn" id="start-season">Start new season</button>
+    </div>
+  </details>
+</main>
+<footer><a href="/">Back to the table</a></footer>
+<script src="/enter/enter.js"></script>
+</body>
+</html>

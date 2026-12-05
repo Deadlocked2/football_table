@@ -1,0 +1,3 @@
+# Built site (Cloudflare builds its own copy)
+dist/
+node_modules/
