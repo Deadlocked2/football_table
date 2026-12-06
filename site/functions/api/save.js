@@ -5,9 +5,9 @@
 //   baseNight : the CSV lines for that date as the page saw them (to detect a clash)
 //   replace   : true once the organiser has agreed to replace an existing night
 import { backoff, readFile, writeFile, listSeasons } from "../../lib/github.js";
-import { applyNight, firstDate, fmtDate, nightLines, parseAliases, parseCsv, parseDate, parsePlayers, sameLines, savedBy, serialise, teamsOf, validateNight, UserError } from "../../lib/core.js";
+import { applyNight, firstDate, fmtDate, nightLines, parseAliases, parseCsv, parseDate, parsePlayers, sameLines, serialise, teamsOf, validateNight, UserError } from "../../lib/core.js";
 
-export async function onRequestPost({ request, env, data }) {
+export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => { throw new UserError("Couldn't read the request."); });
   const season = String(body.season || "");
   if (!/^S\d{1,3}$/.test(season)) throw new UserError("Unknown season.");
@@ -55,7 +55,7 @@ export async function onRequestPost({ request, env, data }) {
     }
 
     const verb = existing.length ? "Update" : "Add";
-    const message = `${verb} ${season} results ${date}: ${summary.join("; ")}\n\nEntered on the website${savedBy(env, data.email)}`;
+    const message = `${verb} ${season} results ${date}: ${summary.join("; ")}\n\nEntered on the website`;
     const res = await writeFile(env, path, serialise(applyNight(csv, date, lines)), file.sha, message);
     if (res.ok) return Response.json({ ok: true, date, lines, commit: res.commit, sha: res.sha });
     // GitHub refused because the file changed between our read and write: read again and retry.

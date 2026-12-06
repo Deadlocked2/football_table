@@ -1,5 +1,5 @@
-// Runs before every /api/* function: checks the login and turns errors into JSON replies.
-import { requireOrganiser } from "../../lib/access.js";
+// Runs before every /api/* function: checks the login (lib/auth.js) and turns errors into JSON replies.
+import { requireOrganiser } from "../../lib/auth.js";
 import { UserError } from "../../lib/core.js";
 
 export async function onRequest(context) {
@@ -15,7 +15,9 @@ export async function onRequest(context) {
         throw new UserError("Expected JSON.", 415);
       }
     }
-    context.data.email = await requireOrganiser(request, env);
+    // Everything except signing in and out needs the session cookie
+    const path = new URL(request.url).pathname.replace(/\/$/, "");
+    if (path !== "/api/login" && path !== "/api/logout") context.data.user = await requireOrganiser(request, env);
     const res = await context.next();
     res.headers.set("Cache-Control", "no-store");
     return res;

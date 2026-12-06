@@ -66,17 +66,6 @@ export function teamsOf(csv) {
   return seen.length >= 2 ? seen.slice(0, 2) : ["Whites", "Colours"];
 }
 
-// ---------- Who saved ----------
-// The repo is public, so commit messages never contain an organiser's email. ORGANISER_NAMES is an
-// optional secret that maps emails to the nickname to show, e.g. "a@x.com=Ed, b@y.com=Sam".
-export function savedBy(env, email) {
-  for (const pair of String(env?.ORGANISER_NAMES || "").split(",")) {
-    const [e, nick] = pair.split("=").map((x) => (x || "").trim());
-    if (e && nick && e.toLowerCase() === String(email || "").toLowerCase() && NAME_RE.test(nick)) return ` by ${nick}`;
-  }
-  return "";
-}
-
 // ---------- Seasons ----------
 // The first date in a season file (results or blank fixtures), or null.
 export function firstDate(csv) {

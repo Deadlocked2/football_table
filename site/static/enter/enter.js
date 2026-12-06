@@ -1,4 +1,4 @@
-// Enter results page. Talks only to /api/* (behind Cloudflare Access); the GitHub key never reaches here.
+// Enter results page. Talks only to /api/* (behind the organiser password); the GitHub key never reaches here.
 (function () {
   "use strict";
   const $ = (s, el = document) => el.querySelector(s);
@@ -31,12 +31,11 @@
         ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" }
         : { credentials: "same-origin" });
     } catch {
-      // Usually the login has expired and Cloudflare Access is redirecting to its sign-in page.
-      throw new Error("Couldn't reach the server. If you've been away a while, reload the page to sign in again. Nothing was saved, but what you entered is kept on this device and can be restored after you sign in.");
+      throw new Error("Couldn't reach the server. Check your connection and try again. Nothing was saved, but what you entered is kept on this device.");
     }
     let j = null;
-    try { j = await res.json(); } catch { /* not JSON, e.g. the Access sign-in page */ }
-    if (!j) throw new Error("Your login may have expired. Reload the page to sign in again. Nothing was saved, but what you entered is kept on this device and can be restored after you sign in.");
+    try { j = await res.json(); } catch { /* not JSON */ }
+    if (!j) throw new Error(`The server said ${res.status}. Nothing was saved, but what you entered is kept on this device.`);
     if (!res.ok) throw Object.assign(new Error(j.error || `The server said ${res.status}.`), { data: j, status: res.status });
     return j;
   }
@@ -44,7 +43,11 @@
   // ---------- loading ----------
   async function load(season) {
     state = await api("/api/season" + (season ? `?season=${encodeURIComponent(season)}` : ""));
-    $("#who").textContent = `Signed in as ${state.email}. Entering results for Season ${state.season.slice(1)}.`;
+    $("#who").textContent = `Signed in. Entering results for Season ${state.season.slice(1)}.`;
+    $("#login").hidden = true;
+    $("#logout").hidden = false;
+    $(".season-pick").hidden = false;
+    $("main > details").hidden = false;
     $("#season").innerHTML = state.seasons.slice().reverse()
       .map((s) => `<option value="${s}"${s === state.season ? " selected" : ""}>Season ${s.slice(1)}${s === state.current ? " (current)" : ""}</option>`).join("");
     const nights = [...new Set(state.rows.map((r) => r.date))]
@@ -294,7 +297,7 @@
   $("#season").addEventListener("change", () => {
     if (!okToLeave("Changing the season")) { $("#season").value = state.season; return; }
     say("", "");
-    load($("#season").value).catch((e) => say("error", esc(e.message)));
+    load($("#season").value).catch(onError);
   });
 
   // ---------- review ----------
@@ -385,6 +388,7 @@
         : `Saved ${esc(r.date)}. The website will show it in about 2 minutes.${link}`);
       await load(state.season);
     } catch (e) {
+      if (e.status === 401) { onError(e); return; }
       let html = esc(e.message);
       if (e.data?.current?.length) html += `<pre class="preview">${esc(e.data.current.join("\n"))}</pre>`;
       if (e.data?.code === "changed") { html += "Reload the page to see the latest version."; }
@@ -405,7 +409,7 @@
       state.players = r.players;
       $$(".slot .pick").forEach((sel) => { const v = sel.value; sel.innerHTML = playerOptions(v); sel.value = v; });
       say("ok", `${esc(r.name)} added to the players list.`);
-    } catch (e) { say("error", esc(e.message)); }
+    } catch (e) { onError(e); }
   });
 
   // ---------- new season ----------
@@ -419,7 +423,7 @@
       const r = await api("/api/new-season", { firstDate: isoToUk(iso), expected: next });
       say("ok", `Season ${esc(r.season.slice(1))} created.`);
       await load(r.season);
-    } catch (e) { say("error", esc(e.message)); }
+    } catch (e) { onError(e); }
   });
 
   // ---------- build warnings ----------
@@ -430,5 +434,43 @@
       : `<p class="note">None. Last built ${esc(new Date(info.built).toLocaleString("en-GB"))}.</p>`;
   }).catch(() => { $("#warnings").innerHTML = `<p class="note">Couldn't load the build report.</p>`; });
 
-  load().catch((e) => say("error", esc(e.message)));
+  // ---------- signing in and out ----------
+  function showLogin(message) {
+    state = null;
+    $("#form").hidden = true;
+    $("#review").hidden = true;
+    $("#logout").hidden = true;
+    $(".season-pick").hidden = true;   // nothing to pick until signed in
+    $("main > details").hidden = true;
+    $("#who").textContent = "Sign in to enter results.";
+    $("#login").hidden = false;
+    say(message ? "error" : "", message ? esc(message) : "");
+    $("#password").focus();
+  }
+  // A 401 from any call means the login is missing or has expired: ask for the password again.
+  const onError = (e) => (e.status === 401 && e.data?.code === "login"
+    ? showLogin(e.message === "Please sign in." ? "" : `${e.message} What you entered is kept on this device.`)
+    : say("error", esc(e.message)));
+  $("#login").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = $("#login button");
+    btn.disabled = true;
+    try {
+      await api("/api/login", { password: $("#password").value });
+      $("#password").value = "";
+      say("", "");
+      await load();
+    } catch (e) {
+      say("error", esc(e.message));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("#logout").addEventListener("click", async () => {
+    if (!okToLeave("Signing out")) return;
+    try { await api("/api/logout", {}); } catch { /* signed out locally anyway */ }
+    showLogin();
+  });
+
+  load().catch(onError);
 })();

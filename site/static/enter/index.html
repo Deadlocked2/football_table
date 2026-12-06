@@ -18,8 +18,16 @@
 </header>
 <main>
   <h1>Enter results</h1>
-  <p class="sub" id="who">Loading…</p>
+  <div class="head-row"><p class="sub" id="who">Loading…</p>
+    <button type="button" class="btn" id="logout" hidden>Sign out</button></div>
   <div id="status" role="status" aria-live="polite"></div>
+
+  <form id="login" class="card" hidden>
+    <div class="field"><label for="password">Organiser password</label>
+      <input type="password" id="password" autocomplete="current-password" required></div>
+    <p class="note">This browser stays signed in for 30 days, or until you sign out.</p>
+    <button type="submit" class="btn primary">Sign in</button>
+  </form>
 
   <form id="form" hidden>
     <div class="card">

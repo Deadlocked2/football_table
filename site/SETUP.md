@@ -1,11 +1,11 @@
 # Setting up the website
 
-This takes about 30 minutes, once. You need the GitHub account that owns `football_table` and an email address for Cloudflare. Everything here is on free plans.
+This takes about 20 minutes, once. You need the GitHub account that owns `football_table` and an email address for Cloudflare. Everything here is on free plans, with no payment card.
 
 When you're done:
 
 - **Public site:** <https://tnf-latch.pages.dev>. Anyone with the link can see the table, results, chart, stats and partnerships.
-- **Enter results:** <https://tnf-latch.pages.dev/enter/>. Only emails on your list can open it, after signing in with a one-time code.
+- **Enter results:** <https://tnf-latch.pages.dev/enter/>. Only someone with the organiser password can save results.
 
 The pieces fit together like this:
 
@@ -14,7 +14,7 @@ The pieces fit together like this:
 | Season CSVs and code | GitHub, `football_table` repo | Holds the data and its history, as now |
 | Website | Cloudflare Pages | Rebuilds the site whenever the repo changes |
 | Save function | Cloudflare Pages Functions (`site/functions/`) | Writes a night's results to the CSV through the GitHub API |
-| Login | Cloudflare Zero Trust Access | Lets only approved emails reach `/enter/` and `/api/` |
+| Login | Built into the site (`site/lib/auth.js`) | One organiser password. The browser then stays signed in for 30 days |
 
 ---
 
@@ -30,7 +30,7 @@ python site/build.py           # checks the data, compares with the notebooks, r
                                # Enter results tests (if Node is installed), builds site/dist
 ```
 
-To look at the site locally, including the Enter results page with a pretend login, run `node site/tests/dev-server.mjs` and open <http://localhost:8788>. Saves there stay in memory and never touch your files or GitHub.
+To look at the site locally, including the Enter results page with the password `tnf`, run `node site/tests/dev-server.mjs` and open <http://localhost:8788>. Saves there stay in memory and never touch your files or GitHub.
 
 ## Step 2. Create the Cloudflare Pages project
 
@@ -56,7 +56,7 @@ To look at the site locally, including the Enter results page with a pretend log
    Built 135 pages for 6 seasons into .../site/dist
    ```
 
-6. Open <https://tnf-latch.pages.dev>. The public site is now live. The Enter results page won't work until steps 3 to 5 are done.
+6. Open <https://tnf-latch.pages.dev>. The public site is now live. The Enter results page won't work until steps 3 and 4 are done.
 
 ## Step 3. Make the GitHub token
 
@@ -82,51 +82,37 @@ This stops anyone with the token (or anyone else) from rewriting or deleting the
 
 Check the commit list now and then for anything unexpected. Website saves all start with `Add S…`, `Update S…`, `Add player` or `Start S…`, and only touch `data/`.
 
-## Step 4. Give the token and settings to Cloudflare
+## Step 4. Give the token and the login secrets to Cloudflare
 
-In Cloudflare, go to **Workers & Pages** > your project > **Settings** > **Variables and Secrets**. Add these for **Production**:
+In Cloudflare, go to **Workers & Pages** > your project > **Settings** > **Variables and Secrets**. Add these for **Production** only:
 
 | Name | Type | Value |
 |---|---|---|
 | `GITHUB_TOKEN` | **Secret** | The token from step 3 |
 | `GITHUB_REPO` | Text | `Deadlocked2/football_table` |
 | `GITHUB_BRANCH` | Text | `main` |
-| `ACCESS_TEAM_DOMAIN` | Text | Fill in after step 5, e.g. `tnf.cloudflareaccess.com` |
-| `ACCESS_AUD` | Text | Fill in after step 5, the Application Audience (AUD) tag |
-| `ORGANISER_NAMES` | **Secret** | Optional. Nicknames to put in commit messages, e.g. `you@example.com=Ed, them@example.com=Sam`. Without it, commits just say "Entered on the website". The repo is public, so emails never go in commits. |
-| `ALLOWED_EMAILS` | Text | Optional. A comma-separated list of emails, as a second check alongside the Access list. If you set it, keep it in step with the Access list. |
+| `ORGANISER_PASSWORD` | **Secret** | The password for the Enter results page. Make it long, for example four random words. Only give it to the person who enters results. |
+| `SESSION_SECRET` | **Secret** | A random string of at least 32 characters, used to sign the login cookie. Nobody needs to know it. Make one with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and paste the output. |
 
-Variable changes take effect only after the next deployment. Once step 5 is done, go to **Deployments**, find the latest one and click **Retry deployment**.
+Variable changes take effect only after the next deployment. Go to **Deployments**, find the latest one and click **Retry deployment**.
 
-## Step 5. Put the login in front of the Enter results page
+Keep these on **Production** only. Preview builds (from other branches) then have no secrets, so their Enter results page refuses every request.
 
-1. In Cloudflare, open **Zero Trust**. The first time, it asks you to choose a team name, e.g. `tnf`, and the **Free** plan. It may ask for a payment card even on the free plan. Your team domain is `<team>.cloudflareaccess.com`. Put it in `ACCESS_TEAM_DOMAIN`.
-2. Check that **One-time PIN** is on: **Settings** > **Authentication** > **Login methods**. It is on by default.
-3. Go to **Access** > **Applications** > **Add an application** > **Self-hosted**.
-   - **Application name:** `TNF enter results`
-   - **Session duration:** 1 month, so organisers don't have to sign in every week
-   - **Destinations (public hostnames):** add two:
-     - domain `tnf-latch.pages.dev`, path `enter`
-     - domain `tnf-latch.pages.dev`, path `api`
-4. Add a policy:
-   - **Name:** `Organisers`, **Action:** Allow
-   - **Include** > **Emails:** your email and each organiser's email
-5. Save the application. On its **Overview** (or **Basic information**) tab, copy the **Application Audience (AUD) Tag** into `ACCESS_AUD`.
-6. Protect the preview builds too. In **Workers & Pages** > your project > **Settings** > **General**, find **Access policy** and click **Enable access policy**. Previews of unmerged branches then also need a login.
-7. Retry the latest deployment (step 4) so the function picks up the new variables.
+How the login works: after the right password, the site sets a cookie that keeps that browser signed in for 30 days. The cookie is signed, can't be read by scripts on the page, and is only sent over HTTPS to this site. After 5 wrong passwords in a row, that connection has to wait 15 minutes, and every wrong password takes a second to answer, so the password can't be guessed quickly.
 
-## Step 6. Test it
+## Step 5. Test it
 
-1. Open <https://tnf-latch.pages.dev/enter/> in a private browser window. Cloudflare should ask for your email and send you a code.
-2. After signing in, the page says **Signed in as …** and loads Season 6.
-3. Enter a real night, review it and save. The message links to the commit on GitHub. The commit says "Entered on the website", plus the organiser's nickname if you set `ORGANISER_NAMES`. Cloudflare's Access logs (**Zero Trust** > **Logs** > **Access**) record which email signed in.
+1. Open <https://tnf-latch.pages.dev/enter/> in a private browser window. It asks for the organiser password.
+2. Type a wrong password: it says **That password isn't right**. Then type the right one. The page says **Signed in** and loads Season 6.
+3. Enter a real night, review it and save. The message links to the commit on GitHub, which says "Entered on the website". The repo is public, so commits never say who saved.
 4. After about 2 minutes, the table shows the result.
-5. Check that the login is really required. In a private window, opening <https://tnf-latch.pages.dev/api/season> should show the Cloudflare sign-in page, not data.
+5. Check that the login is really required. In a private window, opening <https://tnf-latch.pages.dev/api/season> should show `{"error":"Please sign in.",...}`, not data.
 
 ## Day to day
 
-- **Adding an organiser:** Zero Trust > Access > Applications > `TNF enter results` > Policies > Organisers. Add their email, and add it to `ALLOWED_EMAILS` and `ORGANISER_NAMES` too if you use them. Then send them the `/enter/` link.
-- **Removing an organiser:** delete their email from the same places. To end their current session straight away, go to **Zero Trust** > **My Team** > **Users**, find them and choose **Revoke session**.
+- **Signing out:** the **Sign out** button on the Enter results page. Use it on a shared computer.
+- **Changing who can enter results:** change `ORGANISER_PASSWORD` in Cloudflare and retry the latest deployment. That signs out every browser, and only someone with the new password can sign in again.
+- **Signing everyone out without changing the password:** put a new value in `SESSION_SECRET` and retry the latest deployment.
 - **Committing directly still works.** Edit a CSV and push. The site rebuilds in about 2 minutes. If someone saves the same night from the website meanwhile, their save is refused instead of overwriting yours.
 - **New regular player:** use **Add new player to the list** on the Enter results page, or add a line to `data/players.csv`.
 - **Same person, different names:** `data/aliases.csv` maps each old name to the name the site shows, which is always the name they used most recently as a regular (for example `Gazprom,Wilf`). If someone changes name, put the new name in `data/players.csv`, and in `data/aliases.csv` point all their old names to it. The build warns if a shown name isn't the latest one. The site combines them everywhere. The CSVs keep the names as entered. Only the shown name goes in `data/players.csv`. Ringer names (with `*`) are never combined.
@@ -157,11 +143,10 @@ A leaked token can change any file in this repo, not just the CSVs. That include
 A Cloudflare Pages project can't be renamed, so a new address (for example from `football-table.pages.dev` to `tnf-latch.pages.dev`) means a new project:
 
 1. Create the new project as in step 2, with the same build settings and the new project name.
-2. Copy the variables from the old project's **Settings** > **Variables and Secrets** to the new one, for **Production**. Secret values can't be read back, so paste the GitHub token again (or make a new one, step 3, and delete the old one), and the `ORGANISER_NAMES` value if you use it. `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` stay the same.
-3. In **Zero Trust** > **Access** > **Applications** > `TNF enter results` > **Edit**, change the domain of both destinations (`enter` and `api`) to the new address. The AUD tag doesn't change.
-4. Turn on the preview access policy for the new project (step 5, point 6) and the failed-build email (below), then retry the new project's latest deployment.
-5. Test as in step 6, including the private-window check on `/api/season`.
-6. Delete the old project: **Workers & Pages** > the old project > **Settings** > **Delete project**. Until then it still holds the GitHub token, though its Enter results page refuses everyone once Access no longer covers its address.
+2. Add the variables from step 4 to the new project, for **Production**. Secret values can't be read back from the old project, so paste the GitHub token again (or make a new one, step 3, and delete the old one). You can reuse the password, and make a fresh `SESSION_SECRET`.
+3. Turn on the failed-build email for the new project (below), then retry its latest deployment.
+4. Test as in step 5, including the private-window check on `/api/season`.
+5. Delete the old project: **Workers & Pages** > the old project > **Settings** > **Delete project**. Until then it still holds the GitHub token and a working Enter results page.
 
 ## How the code is laid out
 
@@ -173,7 +158,7 @@ site/
 ├── checks.py                  data checks (errors stop the build, warnings are listed)
 ├── known_ok.json              nights checked by hand: their warnings are hidden
 ├── static/                    CSS/JS and the Enter results page, copied into dist/
-├── functions/api/             Cloudflare Pages Functions: season, save, players, new-season
-├── lib/                       shared JS: CSV editing and validation, GitHub API, Access login check
+├── functions/api/             Cloudflare Pages Functions: login, logout, season, save, players, new-season
+├── lib/                       shared JS: CSV editing and validation, GitHub API, password login
 └── tests/                     functions.test.mjs (node) and dev-server.mjs (local preview)
 ```

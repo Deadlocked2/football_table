@@ -2,7 +2,7 @@
 import { listSeasons, readFile } from "../../lib/github.js";
 import { filledRows, firstDate, parseAliases, parseCsv, parsePlayers, teamsOf, rowsOf, UserError } from "../../lib/core.js";
 
-export async function onRequestGet({ request, env, data }) {
+export async function onRequestGet({ request, env }) {
   const seasons = await listSeasons(env);
   if (!seasons.length) throw new UserError("No season files found in data/.", 500);
   // The current season is the newest one that has started. A season started early (its first
@@ -25,7 +25,6 @@ export async function onRequestGet({ request, env, data }) {
   const fixtureDates = [...new Set(rowsOf(csv).filter((r) => !r.name && r.date).map((r) => r.date))];
 
   return Response.json({
-    email: data.email,
     seasons,
     current,
     season,

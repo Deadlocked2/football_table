@@ -1,11 +1,11 @@
-// End-to-end test of the Enter results functions, with GitHub and Cloudflare Access faked in memory.
+// End-to-end test of the Enter results functions and the organiser login, with GitHub faked in memory.
 //
 //   node site/tests/functions.test.mjs
 //
 // The main check replays real nights from the season CSVs through the save function: each night is
 // removed from the file, entered again as an organiser would, and the file must come back byte for byte.
 import { readFileSync, readdirSync } from "node:fs";
-import { createHash, webcrypto } from "node:crypto";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -15,22 +15,25 @@ import { onRequestGet as getSeason } from "../functions/api/season.js";
 import { onRequestPost as save } from "../functions/api/save.js";
 import { onRequestPost as addPlayer } from "../functions/api/players.js";
 import { onRequestPost as newSeason } from "../functions/api/new-season.js";
+import { onRequestPost as loginFn } from "../functions/api/login.js";
+import { onRequestPost as logoutFn } from "../functions/api/logout.js";
+import { COOKIE, resetThrottle } from "../lib/auth.js";
 import { fields, parseCsv } from "../lib/core.js";
 import { writeFile } from "../lib/github.js";
 
 // Pretend today is Friday 11/12/2026, so 10/12/2026 is the latest night and 17/12 is in the future.
 const RealDate = Date;
-const FAKE_NOW = RealDate.UTC(2026, 11, 11, 12);
+const clock = { now: RealDate.UTC(2026, 11, 11, 12) };
 globalThis.Date = class extends RealDate {
-  constructor(...a) { super(...(a.length ? a : [FAKE_NOW])); }
-  static now() { return FAKE_NOW; }
+  constructor(...a) { super(...(a.length ? a : [clock.now])); }
+  static now() { return clock.now; }
 };
+// Skip the deliberate pauses (wrong password, retry back-off) so the tests run fast
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, 0, ...a);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(HERE, "..", "..", "data");
-const subtle = webcrypto.subtle;
-const TEAM = "tnf.cloudflareaccess.com";
-const AUD = "test-aud-123";
 const REPO = "owner/football_table";
 
 // ---------------- fake GitHub ----------------
@@ -41,22 +44,8 @@ for (const f of readdirSync(DATA).filter((f) => f.endsWith(".csv"))) {
 }
 const commits = [];
 
-// ---------------- fake Access ----------------
-const { publicKey, privateKey } = await subtle.generateKey(
-  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
-const jwk = { ...(await subtle.exportKey("jwk", publicKey)), kid: "k1", alg: "RS256", use: "sig" };
-const b64url = (buf) => Buffer.from(buf).toString("base64url");
-async function token(claims = {}) {
-  const h = b64url(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" }));
-  const p = b64url(JSON.stringify({ aud: [AUD], email: "organiser@example.com", iss: `https://${TEAM}`,
-    exp: Math.floor(Date.now() / 1000) + 3600, ...claims }));
-  const sig = await subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(`${h}.${p}`));
-  return `${h}.${p}.${b64url(sig)}`;
-}
-
 globalThis.fetch = async (url, init = {}) => {
   const u = new URL(url);
-  if (u.host === TEAM && u.pathname === "/cdn-cgi/access/certs") return Response.json({ keys: [jwk] });
   assert.equal(u.host, "api.github.com");
   assert.match(init.headers.Authorization, /^Bearer test-token$/);
   const m = /^\/repos\/owner\/football_table\/contents\/(.+)$/.exec(u.pathname);
@@ -81,11 +70,15 @@ globalThis.fetch = async (url, init = {}) => {
   throw new Error("unexpected");
 };
 
-const env = { GITHUB_TOKEN: "test-token", GITHUB_REPO: REPO, GITHUB_BRANCH: "main", ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
+const PASSWORD = "correct horse battery staple";
+const env = { GITHUB_TOKEN: "test-token", GITHUB_REPO: REPO, GITHUB_BRANCH: "main",
+  ORGANISER_PASSWORD: PASSWORD, SESSION_SECRET: "test-secret-0123456789-abcdefghijklmnop" };
+let session = null;   // the cookie from signing in, sent with every call unless cookie: null
 
-async function call(handler, { method = "GET", url = "https://tnf-latch.pages.dev/api/x", body, jwt, origin, envOver, contentType } = {}) {
+async function call(handler, { method = "GET", url = "https://tnf-latch.pages.dev/api/x", body, cookie, origin, envOver, contentType } = {}) {
   const headers = new Headers();
-  if (jwt !== null) headers.set("Cf-Access-Jwt-Assertion", jwt ?? (await token()));
+  const c = cookie === undefined ? session : cookie;
+  if (c) headers.set("Cookie", `other=1; ${c}`);
   if (body !== undefined) headers.set("Content-Type", contentType ?? "application/json");
   // Browsers send Origin on every POST from the page; tests pass origin: null to leave it out.
   const o = origin === undefined && method !== "GET" ? new URL(url).origin : origin;
@@ -94,7 +87,7 @@ async function call(handler, { method = "GET", url = "https://tnf-latch.pages.de
   const ctx = { request, env: { ...env, ...envOver }, data: {} };
   ctx.next = () => handler(ctx);
   const res = await middleware(ctx);
-  return { status: res.status, json: await res.json() };
+  return { status: res.status, json: await res.json(), setCookie: res.headers.get("Set-Cookie") };
 }
 
 let passed = 0;
@@ -139,39 +132,71 @@ function entryFromLines(lines) {
 }
 
 // ---------------- tests ----------------
+const signIn = (password, extra = {}) =>
+  call(loginFn, { method: "POST", url: "https://tnf-latch.pages.dev/api/login", body: { password }, cookie: null, ...extra });
+const cookieOf = (setCookie) => setCookie.split(";")[0];
+
 await test("signed-out request is refused", async () => {
-  const r = await call(getSeason, { jwt: null });
+  const r = await call(getSeason, { cookie: null });
   assert.equal(r.status, 401);
+  assert.equal(r.json.code, "login");
 });
-await test("token for a different Access app is refused", async () => {
-  const r = await call(getSeason, { jwt: await token({ aud: ["other"] }) });
-  assert.equal(r.status, 401);
+await test("wrong password is refused; the right one gives a 30-day HttpOnly, Secure, SameSite=Strict cookie", async () => {
+  const bad = await signIn("wrong");
+  assert.equal(bad.status, 401);
+  assert.equal(bad.setCookie, null);
+  const r = await signIn(PASSWORD);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(r.setCookie.startsWith(`${COOKIE}=v1.`));
+  for (const part of ["Path=/", "Max-Age=2592000", "HttpOnly", "Secure", "SameSite=Strict"]) assert.ok(r.setCookie.includes(part), part);
+  session = cookieOf(r.setCookie);
+  assert.equal((await call(getSeason)).status, 200);
+  resetThrottle();
 });
-await test("expired token is refused", async () => {
-  const r = await call(getSeason, { jwt: await token({ exp: 1000 }) });
-  assert.equal(r.status, 401);
+await test("tampered or expired cookies are refused", async () => {
+  const [name, value] = session.split("=");
+  const [v, exp, sig] = value.split(".");
+  const later = `${name}=${v}.${Number(exp) + 86400 * 365}.${sig}`;
+  assert.equal((await call(getSeason, { cookie: later })).status, 401, "changed expiry");
+  const flipped = `${name}=${v}.${exp}.${sig.slice(0, -2)}${sig.slice(-2) === "AA" ? "AB" : "AA"}`;
+  assert.equal((await call(getSeason, { cookie: flipped })).status, 401, "changed signature");
+  assert.equal((await call(getSeason, { cookie: `${name}=garbage` })).status, 401);
+  const saved = clock.now;
+  clock.now += 31 * 86400 * 1000;
+  try { assert.equal((await call(getSeason)).status, 401, "after 31 days"); } finally { clock.now = saved; }
+  assert.equal((await call(getSeason)).status, 200);
 });
-await test("tampered token is refused", async () => {
-  const t = await token();
-  const [h, , s] = t.split(".");
-  const forged = `${h}.${b64url(JSON.stringify({ aud: [AUD], email: "evil@example.com", iss: `https://${TEAM}`, exp: 9e9 }))}.${s}`;
-  assert.equal((await call(getSeason, { jwt: forged })).status, 401);
+await test("changing the password or SESSION_SECRET signs everyone out", async () => {
+  assert.equal((await call(getSeason, { envOver: { ORGANISER_PASSWORD: "a new password" } })).status, 401);
+  assert.equal((await call(getSeason, { envOver: { SESSION_SECRET: "another-secret-0123456789-abcdefghijk" } })).status, 401);
 });
-await test("missing Access settings fail closed", async () => {
-  assert.equal((await call(getSeason, { envOver: { ACCESS_AUD: "" } })).status, 500);
+await test("missing login settings fail closed", async () => {
+  assert.equal((await call(getSeason, { envOver: { ORGANISER_PASSWORD: "" } })).status, 500);
+  assert.equal((await call(getSeason, { envOver: { SESSION_SECRET: "" } })).status, 500);
+  assert.equal((await call(getSeason, { envOver: { SESSION_SECRET: "too-short" } })).status, 500);
+  assert.equal((await signIn(PASSWORD, { envOver: { ORGANISER_PASSWORD: "" } })).status, 500);
+  assert.equal((await signIn("", { envOver: { ORGANISER_PASSWORD: "" } })).status, 500, "an empty password never matches");
 });
-await test("optional ALLOWED_EMAILS list is enforced", async () => {
-  assert.equal((await call(getSeason, { envOver: { ALLOWED_EMAILS: "someone@else.com" } })).status, 403);
+await test("repeated wrong passwords are blocked for a while", async () => {
+  resetThrottle();
+  for (let i = 0; i < 5; i++) assert.equal((await signIn(`guess${i}`)).status, 401);
+  const r = await signIn(PASSWORD);
+  assert.equal(r.status, 429, "even the right password waits");
+  const saved = clock.now;
+  clock.now += 16 * 60 * 1000;
+  try { assert.equal((await signIn(PASSWORD)).status, 200); } finally { clock.now = saved; resetThrottle(); }
+});
+await test("signing in and out need the site's own page; sign out clears the cookie", async () => {
+  assert.equal((await signIn(PASSWORD, { origin: "https://evil.example" })).status, 403);
+  const r = await call(logoutFn, { method: "POST", url: "https://tnf-latch.pages.dev/api/logout", body: {} });
+  assert.equal(r.status, 200);
+  assert.match(r.setCookie, new RegExp(`^${COOKIE}=; .*Max-Age=0`));
 });
 await test("cross-site POST is refused", async () => {
   const r = await call(save, { method: "POST", body: {}, origin: "https://evil.example" });
   assert.equal(r.status, 403);
   assert.equal((await call(save, { method: "POST", body: {}, origin: null })).status, 403, "no Origin");
   assert.equal((await call(save, { method: "POST", body: {}, contentType: "text/plain; application/json" })).status, 415);
-});
-await test("tokens without an expiry or issuer are refused", async () => {
-  assert.equal((await call(getSeason, { jwt: await token({ exp: undefined }) })).status, 401);
-  assert.equal((await call(getSeason, { jwt: await token({ iss: undefined }) })).status, 401);
 });
 await test("the functions can only write the data CSVs", async () => {
   for (const p of ["site/functions/api/save.js", ".github/workflows/x.yml", "data/../site/build.py", "data/notes.txt"]) {
@@ -187,7 +212,6 @@ await test("season data loads", async () => {
   assert.equal(s6.season, s6.current);
   assert.deepEqual(s6.teams, ["Whites", "Colours"]);
   assert.ok(s6.players.includes("Helmet"));
-  assert.equal(s6.email, "organiser@example.com");
   assert.equal(s6.aliases.Gazprom, "Wilf");
   assert.ok(!s6.players.includes("Gazprom") && s6.players.includes("Wilf"));
 });
@@ -299,15 +323,8 @@ await test("a new night fills the blank fixture rows for that date", async () =>
   const i = lines.findIndex((l) => l.includes("10/12/2026"));
   assert.ok(lines[i - 1].includes("03/12/2026"));
   assert.match(commits.at(-1).message, /Add S6 results 10\/12\/2026: Whites 18-21 Colours/);
-  // The repo is public: no email in the commit, unless ORGANISER_NAMES gives a nickname
+  // The repo is public: commits never say who saved
   assert.match(commits.at(-1).message, /Entered on the website$/);
-  assert.ok(!commits.some((c) => /organiser|@/.test(c.message)), "no email in any commit message");
-  const e2 = good({ date: "03/12/2026" });
-  const night = files.get("data/S6_results.csv").split("\n").filter((l) => /^[^,].*03\/12\/2026/.test(l));
-  const r2 = await call(save, { method: "POST", body: { season: "S6", baseSha: base(), baseNight: night, replace: true, entry: e2 },
-    envOver: { ORGANISER_NAMES: "someone@x.com=Sam, Organiser@Example.com=Ed" } });
-  assert.equal(r2.status, 200, JSON.stringify(r2.json));
-  assert.match(commits.at(-1).message, /Entered on the website by Ed$/);
 });
 
 await test("saving over an existing night needs Replace", async () => {

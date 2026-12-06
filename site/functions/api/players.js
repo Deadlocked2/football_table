@@ -1,8 +1,8 @@
 // POST /api/players { name } : add a new regular to data/players.csv.
 import { backoff, readFile, writeFile } from "../../lib/github.js";
-import { cleanName, parseAliases, parsePlayers, savedBy, UserError } from "../../lib/core.js";
+import { cleanName, parseAliases, parsePlayers, UserError } from "../../lib/core.js";
 
-export async function onRequestPost({ request, env, data }) {
+export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => ({}));
   const name = cleanName(String(body.name || "").replace(/\*+$/, ""));
   const aliasesFile = await readFile(env, "data/aliases.csv");
@@ -17,7 +17,7 @@ export async function onRequestPost({ request, env, data }) {
     if (clash) throw new UserError(`${clash} is already on the list.`, 409);
     const next = ["Name", ...players, name].join("\n") + "\n";
     const res = await writeFile(env, "data/players.csv", next, file ? file.sha : null,
-      `Add player ${name}\n\nAdded on the website${savedBy(env, data.email)}`);
+      `Add player ${name}\n\nAdded on the website`);
     if (res.ok) return Response.json({ ok: true, name, players: [...players, name] });
   }
   throw new UserError("The players list kept changing. Please try again.", 409);

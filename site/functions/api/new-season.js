@@ -1,8 +1,8 @@
 // POST /api/new-season { firstDate: "dd/mm/yyyy" } : create the next season's CSV with 52 weeks of blank fixtures.
 import { listSeasons, readFile, writeFile } from "../../lib/github.js";
-import { filledRows, fmtDate, newSeasonCsv, parseCsv, parseDate, savedBy, UserError } from "../../lib/core.js";
+import { filledRows, fmtDate, newSeasonCsv, parseCsv, parseDate, UserError } from "../../lib/core.js";
 
-export async function onRequestPost({ request, env, data }) {
+export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => ({}));
   const seasons = await listSeasons(env);
   const next = `S${Number((seasons[seasons.length - 1] || "S0").slice(1)) + 1}`;
@@ -20,7 +20,7 @@ export async function onRequestPost({ request, env, data }) {
     }
   }
   const res = await writeFile(env, `data/${next}_results.csv`, text, null,
-    `Start ${next} (first game ${body.firstDate})\n\nStarted on the website${savedBy(env, data.email)}`);
+    `Start ${next} (first game ${body.firstDate})\n\nStarted on the website`);
   if (!res.ok) throw new UserError(`${next} already exists.`, 409);
   return Response.json({ ok: true, season: next, commit: res.commit });
 }
