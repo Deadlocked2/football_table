@@ -1,6 +1,6 @@
 // Minimal GitHub contents API client for the Pages Functions.
 // The token lives only in the Cloudflare secret GITHUB_TOKEN and is never sent to the browser.
-import { UserError } from "./core.js";
+import { firstDate, parseCsv, UserError } from "./core.js";
 
 function cfg(env) {
   if (!env.GITHUB_TOKEN || !env.GITHUB_REPO) {
@@ -43,6 +43,23 @@ export async function readFile(env, path) {
   if (!res.ok) throw new UserError(`GitHub said ${res.status} when reading ${path}.`, 502);
   const j = await res.json();
   return { text: b64decode(j.content), sha: j.sha };
+}
+
+/**
+ * The current season: the newest one that has started. A season started early (its first game
+ * is still in the future) only becomes current on its first date. Only the current season can be
+ * changed from the website; older seasons are edited in git.
+ * Returns { seasons, current, newest, newestFile }.
+ */
+export async function currentSeason(env) {
+  const seasons = await listSeasons(env);
+  if (!seasons.length) throw new UserError("No season files found in data/.", 500);
+  const newest = seasons[seasons.length - 1];
+  const newestFile = await readFile(env, `data/${newest}_results.csv`);
+  const newestStart = newestFile ? firstDate(parseCsv(newestFile.text)) : null;
+  const soon = new Date(Date.now() + 36 * 3600 * 1000);
+  const current = seasons.length > 1 && newestStart && newestStart > soon ? seasons[seasons.length - 2] : newest;
+  return { seasons, current, newest, newestFile };
 }
 
 /** Lists the season files: ["S1", "S2", ...] in order. */

@@ -1,20 +1,11 @@
-// GET /api/season?season=S6 : everything the Enter results page needs, read fresh from GitHub.
-import { listSeasons, readFile } from "../../lib/github.js";
-import { filledRows, firstDate, parseAliases, parseCsv, parsePlayers, teamsOf, rowsOf, UserError } from "../../lib/core.js";
+// GET /api/season : everything the Enter results page needs for the current season, read fresh from GitHub.
+// Only the current season can be changed from the website, so it is the only one served.
+import { currentSeason, readFile } from "../../lib/github.js";
+import { filledRows, parseAliases, parseCsv, parsePlayers, teamsOf, rowsOf } from "../../lib/core.js";
 
-export async function onRequestGet({ request, env }) {
-  const seasons = await listSeasons(env);
-  if (!seasons.length) throw new UserError("No season files found in data/.", 500);
-  // The current season is the newest one that has started. A season started early (its first
-  // game is still in the future) only becomes current on its first date.
-  const newest = seasons[seasons.length - 1];
-  const newestFile = await readFile(env, `data/${newest}_results.csv`);
-  const newestStart = newestFile ? firstDate(parseCsv(newestFile.text)) : null;
-  const soon = new Date(Date.now() + 36 * 3600 * 1000);
-  const current = seasons.length > 1 && newestStart && newestStart > soon ? seasons[seasons.length - 2] : newest;
-
-  const asked = new URL(request.url).searchParams.get("season");
-  const season = asked && seasons.includes(asked) ? asked : current;
+export async function onRequestGet({ env }) {
+  const { seasons, current, newest, newestFile } = await currentSeason(env);
+  const season = current;
 
   const [file, playersFile, aliasesFile] = await Promise.all([
     season === newest ? newestFile : readFile(env, `data/${season}_results.csv`),

@@ -226,8 +226,13 @@ await test("replaying past nights rewrites every season CSV byte for byte", asyn
   files.set("data/players.csv", ["Name", ...all].join("\n") + "\n");
   files.set("data/aliases.csv", "Alias,Name\n");   // old spellings are allowed when replaying old seasons
   try {
-    for (const [p, original] of [...files].filter(([p]) => /S\d+_results/.test(p))) {
+    const seasonFiles = [...files].filter(([p]) => /S\d+_results/.test(p));
+    for (const [p, original] of seasonFiles) {
       const season = p.match(/(S\d+)_results/)[1];
+      // Only the current season can be saved, so make this one current by hiding the later ones
+      const later = seasonFiles.filter(([q]) => Number(q.match(/S(\d+)_/)[1]) > Number(season.slice(1)));
+      later.forEach(([q]) => files.delete(q));
+      try {
       const csv = parseCsv(original);
       const dates = [...new Set(csv.lines.map((l) => fields(l)).filter((f) => f[0]).map((f) => f[1]))];
       for (const date of dates) {
@@ -261,6 +266,9 @@ await test("replaying past nights rewrites every season CSV byte for byte", asyn
           assert.ok(files.get(p) === original, `${season} ${date}: file differs after re-entering`);
         }
         replay.nights++;
+      }
+      } finally {
+        later.forEach(([q, t]) => files.set(q, t));
       }
     }
   } finally {
@@ -468,14 +476,35 @@ await test("start new season creates S7 with blank fixtures, once", async () => 
   assert.ok(!files.has("data/S8_results.csv"));
 });
 
-await test("a season started early: the Enter page stays on S6 and S7 refuses S6's nights", async () => {
+await test("a season started early: the Enter page stays on S6 and S7 can't be saved to yet", async () => {
   const r = await call(getSeason);
   assert.equal(r.json.current, "S6");
   assert.equal(r.json.season, "S6");
   const s7 = sha(files.get("data/S7_results.csv"));
   const r2 = await post(save, { season: "S7", baseSha: s7, baseNight: [], entry: good() });
-  assert.equal(r2.status, 400);
-  assert.match(r2.json.error, /before Season 7 starts \(03\/06\/2027\)/);
+  assert.equal(r2.status, 403);
+  assert.match(r2.json.error, /Only the current season \(Season 6\)/);
+});
+
+await test("past seasons are locked: saves to them are refused and the page only gets the current season", async () => {
+  const before = files.get("data/S5_results.csv");
+  const r = await post(save, { season: "S5", baseSha: sha(before), baseNight: [], replace: true,
+    entry: good({ date: "05/02/2026" }) });
+  assert.equal(r.status, 403);
+  assert.match(r.json.error, /Earlier seasons are locked/);
+  assert.equal(files.get("data/S5_results.csv"), before, "S5 unchanged");
+  const g = await call(getSeason, { url: "https://tnf-latch.pages.dev/api/season?season=S5" });
+  assert.equal(g.json.season, "S6", "asking for an old season still gives the current one");
+});
+
+await test("the dates check still applies inside the current season", async () => {
+  const s7 = files.get("data/S7_results.csv");
+  files.delete("data/S7_results.csv");
+  try {
+    const r = await post(save, { season: "S6", baseSha: base(), baseNight: [], entry: good({ date: "01/01/2026" }) });
+    assert.equal(r.status, 400);
+    assert.match(r.json.error, /before Season 6 starts/);
+  } finally { files.set("data/S7_results.csv", s7); }
 });
 
 console.log(`\n${passed} tests passed${process.exitCode ? ", some FAILED" : ""}`);

@@ -41,25 +41,20 @@
   }
 
   // ---------- loading ----------
-  async function load(season) {
-    state = await api("/api/season" + (season ? `?season=${encodeURIComponent(season)}` : ""));
-    $("#who").textContent = `Signed in. Entering results for Season ${state.season.slice(1)}.`;
+  async function load() {
+    state = await api("/api/season");   // always the current season: earlier seasons are locked
+    $("#who").textContent = `Signed in. Entering results for Season ${state.season.slice(1)}. Earlier seasons are locked.`;
     $("#login").hidden = true;
     $("#logout").hidden = false;
-    $(".season-pick").hidden = false;
     $("main > details").hidden = false;
-    $("#season").innerHTML = state.seasons.slice().reverse()
-      .map((s) => `<option value="${s}"${s === state.season ? " selected" : ""}>Season ${s.slice(1)}${s === state.current ? " (current)" : ""}</option>`).join("");
     const nights = [...new Set(state.rows.map((r) => r.date))]
       .sort((a, b) => ukToIso(b).localeCompare(ukToIso(a)));
     $("#night-pick").innerHTML = `<option value="">Choose…</option>` + nights.map((d) => `<option>${d}</option>`).join("");
-    const seasonDates = state.rows.map((r) => ukToIso(r.date)).concat(state.fixtureDates.map(ukToIso)).sort();
     // Start on the first fixture after the last saved night that isn't in the future; else the latest Thursday
     const lastSaved = nights.length ? ukToIso(nights[0]) : "";
     const soon = new Date(Date.now() + 36 * 3600e3).toISOString().slice(0, 10);
     const nextFixture = state.fixtureDates.map(ukToIso).filter((d) => d > lastSaved && d <= soon).sort()[0];
     let start = nextFixture || latestThursday();
-    if (state.season !== state.current && seasonDates.length) start = nextFixture || seasonDates[seasonDates.length - 1];
     const draft = readDraft();
     if (draft && draft.season === state.season && draft.date) start = ukToIso(draft.date);   // pick up where you left off
     $("#date").value = start;
@@ -294,11 +289,6 @@
     $("#date").value = ukToIso(d);
     loadNight();
   });
-  $("#season").addEventListener("change", () => {
-    if (!okToLeave("Changing the season")) { $("#season").value = state.season; return; }
-    say("", "");
-    load($("#season").value).catch(onError);
-  });
 
   // ---------- review ----------
   function collect() {
@@ -386,7 +376,7 @@
       clearDraft();
       say("ok", r.unchanged ? "Nothing changed: those results were already saved."
         : `Saved ${esc(r.date)}. The website will show it in about 2 minutes.${link}`);
-      await load(state.season);
+      await load();
     } catch (e) {
       if (e.status === 401) { onError(e); return; }
       let html = esc(e.message);
@@ -421,8 +411,9 @@
     if (!confirm(`Create Season ${next.slice(1)} starting ${isoToUk(iso)}? Only do this when Season ${latest.slice(1)}'s last result is in.`)) return;
     try {
       const r = await api("/api/new-season", { firstDate: isoToUk(iso), expected: next });
-      say("ok", `Season ${esc(r.season.slice(1))} created.`);
-      await load(r.season);
+      await load();
+      say("ok", r.season === state.season ? `Season ${esc(r.season.slice(1))} created.`
+        : `Season ${esc(r.season.slice(1))} created. This page switches to it on its first date; until then you're still entering Season ${esc(state.season.slice(1))}.`);
     } catch (e) { onError(e); }
   });
 
@@ -440,7 +431,6 @@
     $("#form").hidden = true;
     $("#review").hidden = true;
     $("#logout").hidden = true;
-    $(".season-pick").hidden = true;   // nothing to pick until signed in
     $("main > details").hidden = true;
     $("#who").textContent = "Sign in to enter results.";
     $("#login").hidden = false;

@@ -4,15 +4,19 @@
 //   baseSha   : the CSV version the page loaded
 //   baseNight : the CSV lines for that date as the page saw them (to detect a clash)
 //   replace   : true once the organiser has agreed to replace an existing night
-import { backoff, readFile, writeFile, listSeasons } from "../../lib/github.js";
+import { backoff, currentSeason, readFile, writeFile } from "../../lib/github.js";
 import { applyNight, firstDate, fmtDate, nightLines, parseAliases, parseCsv, parseDate, parsePlayers, sameLines, serialise, teamsOf, validateNight, UserError } from "../../lib/core.js";
 
 export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => { throw new UserError("Couldn't read the request."); });
   const season = String(body.season || "");
   if (!/^S\d{1,3}$/.test(season)) throw new UserError("Unknown season.");
-  const seasons = await listSeasons(env);
+  const { seasons, current } = await currentSeason(env);
   if (!seasons.includes(season)) throw new UserError("Unknown season.");
+  if (season !== current) {
+    throw new UserError(`Only the current season (Season ${current.slice(1)}) can be changed here. `
+      + "Earlier seasons are locked; change their CSV in git if something needs fixing.", 403);
+  }
   const path = `data/${season}_results.csv`;
 
   const playersFile = await readFile(env, "data/players.csv");
