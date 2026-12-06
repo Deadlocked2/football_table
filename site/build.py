@@ -538,20 +538,23 @@ def season_extras(season, games, played, links):
         out["GW"] = out["Gameweek"].map(lambda g: "" if pd.isna(g) else int(g))
         out["Score"] = [f"{a} {x}–{y} {b}" for a, x, y, b in zip(out["Team A"], out["A"], out["B"], out["Team B"])]
         out["Winners"] = [", ".join(player_link(season, n, links) for n in sorted(ns)) for ns in out["A names"]]
+        out["Players"] = [f"<b>{e(ta)}</b>: " + ", ".join(player_link(season, n, links) for n in sorted(a)) +
+                          f"<br><b>{e(tb)}</b>: " + ", ".join(player_link(season, n, links) for n in sorted(b))
+                          for ta, a, tb, b in zip(out["Team A"], out["A names"], out["Team B"], out["B names"])]
         return out
 
-    big = game_rows(gl.sort_values(["Margin", "Date"], ascending=[False, False]).head(5))
+    big = game_rows(gl.sort_values(["Margin", "Date"], ascending=[False, False]).head(1))
     high = game_rows(gl.sort_values(["Total", "Date"], ascending=[False, False]).head(5))
     close = game_rows(gl[gl["Margin"] <= 1].sort_values("Date", ascending=False))
     big_html = table_html(big, ["Date", "GW", "Score", "Margin", "Winners"], cls="games", raw_cols=("Winners",))
-    high_html = table_html(high, ["Date", "GW", "Score", "Total"], cls="games")
+    high_html = table_html(high, ["Date", "GW", "Score", "Total", "Players"], cls="games", raw_cols=("Players",))
     close_html = (table_html(close, ["Date", "GW", "Score"], cls="games") if len(close)
                   else "<p class=note>None yet.</p>")
     return f"""<h2 id="summary">Season summary</h2>
 <div class="tiles">{tiles}</div>{summary}
 <h2 id="colours">Whites v Colours</h2><p>{colour}</p>
 <p class=note>Each player's record in each colour is on their player page.</p>
-<h2 id="biggest">Biggest wins</h2>{big_html}
+<h2 id="biggest">Biggest win</h2>{big_html}
 <h2 id="highest">Highest-scoring games</h2>{high_html}
 <h2 id="closest">Closest games (draws and one-goal games, newest first)</h2>{close_html}"""
 
@@ -568,10 +571,10 @@ def all_time_body(seasons, current, season_leagues, slugs):
     t["Player"] = [e(n) for n in t["Name"]]
     t["Pts"] = t["Pts"].map(fmt_pts)
     t["Titles"] = [len(champs.get(n, [])) or "" for n in t["Name"]]
-    t["Last"] = [len(spoons.get(n, [])) or "" for n in t["Name"]]
+    t["Wooden Spoon"] = [len(spoons.get(n, [])) or "" for n in t["Name"]]
     for s in seasons:
         t[s] = [finishes.get(n, {}).get(s, "") for n in t["Name"]]
-    cols = ["Player", "Seasons", "MP", "W", "D", "L", "MW", "ML", "GD", "W%", "Pts", "Pts/game", "Titles", "Last"]
+    cols = ["Player", "Seasons", "MP", "W", "D", "L", "MW", "ML", "GD", "W%", "Pts", "Pts/game", "Titles", "Wooden Spoon"]
     table = table_html(t, cols, cls="league alltime", index_label="#", index_values=list(range(1, len(t) + 1)),
                        raw_cols=("Player",))
     fin = table_html(t.sort_values("Name", key=lambda x: x.str.lower()), ["Player"] + seasons, cls="positions",
@@ -585,9 +588,9 @@ def all_time_body(seasons, current, season_leagues, slugs):
 Players are shown under their latest name.</p>
 <div class="head-row"><span></span><button class="save-img" data-target="#alltime-table" data-name="all-time-table">Save image</button></div>
 <div id="alltime-table" data-title="{e(SITE_NAME)} · All-time">{table}</div>
-<p class=note>Sorted by total Pts, then GD. Titles and Last count finished seasons only.</p>
-<h2>Winners and last place</h2>
-<div class="scroll"><table><thead><tr><th>Season</th><th>Winner</th><th>Last</th></tr></thead><tbody>{roll}</tbody></table></div>
+<p class=note>Sorted by total Pts, then GD. Titles and Wooden Spoons count finished seasons only.</p>
+<h2>Winners and Wooden Spoons</h2>
+<div class="scroll"><table><thead><tr><th>Season</th><th>Winner</th><th>Wooden Spoon</th></tr></thead><tbody>{roll}</tbody></table></div>
 <h2>Finishing positions</h2>
 <p class=note>Each player's league position at the end of each season (the current season is the position now).</p>
 {fin}"""
