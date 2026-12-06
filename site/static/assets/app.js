@@ -85,6 +85,55 @@
     if (wrap) wrap.scrollLeft = wrap.scrollWidth;
   }
 
+  // ---------- Sortable tables: click a header to sort, click again to reverse ----------
+  function cellValue(td) {
+    const t = (td ? td.innerText : "").trim();
+    if (!t) return null;                                   // blanks always sort last
+    const num = t.replace(/[−–]/g, "-").replace(/[%↑]/g, "").replace(/^↓/, "-").replace(/,/g, "");
+    if (/^-?\d+(\.\d+)?$/.test(num)) return Number(num);
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(t)) { const [d, m, y] = t.split("/"); return Number(y + m + d); }
+    return t.toLowerCase();
+  }
+  document.querySelectorAll("table").forEach((table) => {
+    if (table.matches(".facts, .grid-table") || !table.tHead || !table.tBodies[0]) return;
+    const body = table.tBodies[0];
+    const original = [...body.rows];                       // page-load order, kept for reference
+    const heads = [...table.tHead.rows[0].cells];
+    heads.forEach((th, col) => {
+      if (!th.textContent.trim()) return;
+      th.classList.add("sortable");
+      th.tabIndex = 0;
+      th.title = "Sort by " + th.textContent.trim();
+      const sort = () => {
+        const rows = [...body.rows];
+        const vals = rows.map((r) => cellValue(r.cells[col]));
+        const numeric = vals.every((v) => v === null || typeof v === "number");
+        // First click: numbers high to low, text A to Z. Next click reverses.
+        let dir = th.getAttribute("aria-sort") === "descending" ? "ascending"
+          : th.getAttribute("aria-sort") === "ascending" ? "descending"
+          : numeric ? "descending" : "ascending";
+        const sign = dir === "ascending" ? 1 : -1;
+        const keep = (r) => r.classList.contains("total") || /^TOTALS$/i.test((r.cells[0] || {}).innerText || "");
+        const fixed = rows.filter(keep);
+        const order = rows.filter((r) => !keep(r)).map((r) => ({ r, v: cellValue(r.cells[col]), i: original.indexOf(r) }));
+        order.sort((a, b) => {
+          if (a.v === null && b.v === null) return a.i - b.i;
+          if (a.v === null) return 1;
+          if (b.v === null) return -1;
+          if (a.v < b.v) return -sign;
+          if (a.v > b.v) return sign;
+          return a.i - b.i;                                 // ties keep the page's own order
+        });
+        order.forEach(({ r }) => body.appendChild(r));
+        fixed.forEach((r) => body.appendChild(r));          // totals row stays at the bottom
+        heads.forEach((h) => h.removeAttribute("aria-sort"));
+        th.setAttribute("aria-sort", dir);
+      };
+      th.addEventListener("click", sort);
+      th.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); sort(); } });
+    });
+  });
+
   // ---------- Save image ----------
   async function deliver(canvas, filename) {
     const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));

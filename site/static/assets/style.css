@@ -168,3 +168,9 @@ ul.warnings { padding-left: 18px; font-size: 13px; }
 table.games td:last-child { text-align: left; white-space: normal; min-width: 180px; }
 table.alltime td:nth-child(2) { position: sticky; left: 0; background: var(--surface); }
 table.games th, table.games td { text-align: left; }
+th.sortable { cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+th.sortable:hover { color: var(--text); }
+th.sortable::after { content: "↕"; opacity: .3; margin-left: 3px; font-size: 10px; }
+th[aria-sort=ascending]::after { content: "▲"; opacity: 1; }
+th[aria-sort=descending]::after { content: "▼"; opacity: 1; }
+th[aria-sort] { color: var(--text); }
