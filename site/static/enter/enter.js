@@ -32,11 +32,11 @@
         : { credentials: "same-origin" });
     } catch {
       // Usually the login has expired and Cloudflare Access is redirecting to its sign-in page.
-      throw new Error("Couldn't reach the server. If you've been away a while, reload the page to sign in again. Nothing was saved.");
+      throw new Error("Couldn't reach the server. If you've been away a while, reload the page to sign in again. Nothing was saved, but what you entered is kept on this device and can be restored after you sign in.");
     }
     let j = null;
     try { j = await res.json(); } catch { /* not JSON, e.g. the Access sign-in page */ }
-    if (!j) throw new Error("Your login may have expired. Reload the page to sign in again. Nothing was saved.");
+    if (!j) throw new Error("Your login may have expired. Reload the page to sign in again. Nothing was saved, but what you entered is kept on this device and can be restored after you sign in.");
     if (!res.ok) throw Object.assign(new Error(j.error || `The server said ${res.status}.`), { data: j, status: res.status });
     return j;
   }
@@ -51,8 +51,14 @@
       .sort((a, b) => ukToIso(b).localeCompare(ukToIso(a)));
     $("#night-pick").innerHTML = `<option value="">Choose…</option>` + nights.map((d) => `<option>${d}</option>`).join("");
     const seasonDates = state.rows.map((r) => ukToIso(r.date)).concat(state.fixtureDates.map(ukToIso)).sort();
-    let start = latestThursday();
-    if (state.season !== state.current && seasonDates.length) start = seasonDates[seasonDates.length - 1];
+    // Start on the first fixture after the last saved night that isn't in the future; else the latest Thursday
+    const lastSaved = nights.length ? ukToIso(nights[0]) : "";
+    const soon = new Date(Date.now() + 36 * 3600e3).toISOString().slice(0, 10);
+    const nextFixture = state.fixtureDates.map(ukToIso).filter((d) => d > lastSaved && d <= soon).sort()[0];
+    let start = nextFixture || latestThursday();
+    if (state.season !== state.current && seasonDates.length) start = nextFixture || seasonDates[seasonDates.length - 1];
+    const draft = readDraft();
+    if (draft && draft.season === state.season && draft.date) start = ukToIso(draft.date);   // pick up where you left off
     $("#date").value = start;
     $("#form").hidden = false;
     $("#review").hidden = true;
@@ -75,14 +81,15 @@
     div.className = "slot";
     div.innerHTML = `
       <select class="pick" aria-label="Player">${playerOptions(guest ? "" : value)}</select>
-      <button type="button" class="btn remove" title="Remove this player" hidden>✕</button>
-      <input type="text" class="guest-name" placeholder="Guest's name (gets a *)" maxlength="40" hidden>`;
+      <button type="button" class="btn remove" title="Remove this player" aria-label="Remove player" hidden>✕</button>
+      <input type="text" class="guest-name" placeholder="Guest's name (gets a *)" aria-label="Guest's name (gets a *)" maxlength="40" hidden>`;
     const pick = $(".pick", div), gname = $(".guest-name", div);
     if (guest) { pick.value = "__guest__"; gname.hidden = false; gname.value = value.replace(/\*+$/, ""); }
     pick.addEventListener("change", () => { gname.hidden = pick.value !== "__guest__"; if (!gname.hidden) gname.focus(); });
-    $(".remove", div).addEventListener("click", () => div.remove());
+    $(".remove", div).addEventListener("click", () => { div.remove(); refreshGames(); });
     $(".remove", div).hidden = !notFive();
     container.appendChild(div);
+    refreshLabels();
   }
   function teamSelect(value) {
     return `<select class="team-name" aria-label="Team">${state.teams.map((t) => `<option${t === value ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
@@ -115,12 +122,31 @@
       $(".team-name", card).addEventListener("change", (ev) => {
         const other = $$(".team-name", game)[1 - i];
         if (other.value === ev.target.value) other.value = state.teams.find((t) => t !== ev.target.value) || other.value;
+        refreshLabels();
       });
     });
     $(".remove-game", game).addEventListener("click", () => { game.remove(); refreshGames(); });
     refreshGames();
   }
+  // Screen readers hear "Game 2, Whites player 3" rather than ten controls all called "Player"
+  function refreshLabels() {
+    const games = $$("#games .game-entry");
+    games.forEach((g, gi) => {
+      const prefix = games.length > 1 ? `Game ${gi + 1}, ` : "";
+      $$(".side", g).forEach((card) => {
+        const team = $(".team-name", card).value;
+        $(".team-name", card).setAttribute("aria-label", `${prefix}team`);
+        $(".score-in", card).setAttribute("aria-label", `${prefix}${team} score`);
+        $$(".slot", card).forEach((slot, k) => {
+          $(".pick", slot).setAttribute("aria-label", `${prefix}${team} player ${k + 1}`);
+          $(".remove", slot).setAttribute("aria-label", `Remove ${team} player ${k + 1}`);
+          $(".guest-name", slot).setAttribute("aria-label", `${prefix}${team} player ${k + 1}: guest's name (gets a *)`);
+        });
+      });
+    });
+  }
   function refreshGames() {
+    refreshLabels();
     const games = $$("#games .game-entry");
     games.forEach((g, i) => {
       $(".game-title", g).textContent = games.length > 1 ? `Game ${i + 1}` : "";
@@ -151,26 +177,74 @@
     rows = rows.map((r) => (r.name.includes("*") || !al[r.name] ? r : { ...r, name: al[r.name] }));
     const sides = [];
     const bonus = [];
+    // Same rule as the build (league.side_numbers): rows in CSV order; a new side starts when the
+    // colour and score change from the row before, or when a name repeats. So two games with the
+    // same score on one night stay apart.
+    const count = {};
+    let cur = null;
     for (const r of rows) {
-      if (r.gf === "0" && r.ga === "0" && rows.some((o) => o !== r && o.name === r.name && !(o.gf === "0" && o.ga === "0"))) {
+      if (r.gf === "0" && r.ga === "0" && !r.name.includes("*") && rows.some((o) => o !== r && o.name === r.name)) {
         bonus.push(r.name); continue;
       }
-      let s = sides.find((x) => x.team === r.team && x.gf === r.gf && x.ga === r.ga);
-      if (!s) sides.push((s = { team: r.team, gf: r.gf, ga: r.ga, names: [] }));
-      s.names.push(r.name);
+      const key = `${r.team}|${r.gf}|${r.ga}`;
+      if (!cur || cur.key !== key || cur.names.includes(r.name)) {
+        count[key] = (count[key] ?? -1) + 1;
+        sides.push((cur = { key, n: count[key], team: r.team, gf: r.gf, ga: r.ga, names: [] }));
+      }
+      cur.names.push(r.name);
     }
     const games = [];
     const used = new Set();
     sides.forEach((s, i) => {
       if (used.has(i)) return;
       used.add(i);
-      const j = sides.findIndex((o, k) => !used.has(k) && o.team !== s.team && o.gf === s.ga && o.ga === s.gf);
+      const j = sides.findIndex((o, k) => !used.has(k) && o.team !== s.team && o.gf === s.ga && o.ga === s.gf && o.n === s.n);
       if (j === -1) { games.push(null); return; }   // can't be paired: not editable here
       used.add(j);
       games.push([{ team: s.team, score: Number(s.gf), names: s.names }, { team: sides[j].team, score: Number(sides[j].gf), names: sides[j].names }]);
     });
     return { games, bonus };
   }
+
+  // ---------- unsaved entries ----------
+  // What's on the form, minus the date, to tell whether anything has been picked since the night loaded.
+  const DRAFT_KEY = "tnf-enter-draft";
+  let loadedSnap = "";
+  let shownDate = "";
+  function snapshot() {
+    const { entry } = collect();
+    return JSON.stringify([entry.notFive, entry.bonus, entry.games]);
+  }
+  const dirty = () => Boolean(state) && !$("#form").hidden && snapshot() !== loadedSnap;
+  function readDraft() {
+    try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "null"); } catch { return null; }
+  }
+  function saveDraft() {
+    if (!state || !shownDate) return;
+    try {
+      if (snapshot() === loadedSnap) {
+        const d = readDraft();
+        if (d && d.season === state.season && d.date === shownDate) localStorage.removeItem(DRAFT_KEY);
+        return;
+      }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ season: state.season, date: shownDate, entry: collect().entry, snap: snapshot() }));
+    } catch { /* private mode: no drafts */ }
+  }
+  const clearDraft = () => { try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } };
+  function restoreDraft(d) {
+    $("#not-five").checked = Boolean(d.entry.notFive);
+    $("#bonus").checked = Boolean(d.entry.bonus);
+    $("#games").innerHTML = "";
+    (d.entry.games || []).forEach((g) => addGame(g.sides.map((sd) => ({
+      team: sd.team, score: Number.isFinite(sd.score) ? sd.score : "",
+      names: sd.players.map((p) => p.name + (p.guest ? "*" : "")),
+    }))));
+    refreshGames();
+  }
+  const okToLeave = (what) => !dirty() || confirm(`${what} clears the players you've picked for ${shownDate}. Carry on?`);
+  $("#form").addEventListener("input", saveDraft);
+  $("#form").addEventListener("change", saveDraft);
+  $("#games").addEventListener("click", () => setTimeout(saveDraft, 0));
 
   let nightEditable = true;
   function loadNight() {
@@ -192,16 +266,36 @@
     $("#bonus").checked = rows.length ? bonus.length > 0 : true;
     $("#games").innerHTML = "";
     if (good.length) good.forEach((g) => addGame(g)); else addGame();
+    shownDate = date;
+    loadedSnap = snapshot();
+    // An entry that wasn't saved (page closed, or the login expired): offer to bring it back
+    const d = readDraft();
+    if (d && d.season === state.season && d.date === date && d.snap !== loadedSnap && nightEditable) {
+      const note = document.createElement("div");
+      note.className = "msg warn";
+      note.innerHTML = `You have an unsaved entry for ${esc(date)} on this device. <button type="button" class="btn">Restore it</button>`;
+      $("button", note).addEventListener("click", () => { restoreDraft(d); note.remove(); });
+      $("#night-note").appendChild(note);
+    }
   }
-  $("#date").addEventListener("change", loadNight);
-  $("#night-pick").addEventListener("change", () => {
-    const d = $("#night-pick").value;
-    if (!d) return;
-    $("#date").value = ukToIso(d);
-    $("#night-pick").value = "";
+  $("#date").addEventListener("change", (ev) => {
+    ev.stopPropagation();   // not a form edit, so don't save a draft for the new date
+    if (!okToLeave("Changing the date")) { $("#date").value = ukToIso(shownDate); return; }
     loadNight();
   });
-  $("#season").addEventListener("change", () => (say("", ""), load($("#season").value)).catch((e) => say("error", esc(e.message))));
+  $("#night-pick").addEventListener("change", (ev) => {
+    ev.stopPropagation();
+    const d = $("#night-pick").value;
+    $("#night-pick").value = "";
+    if (!d || !okToLeave(`Opening ${d}`)) return;
+    $("#date").value = ukToIso(d);
+    loadNight();
+  });
+  $("#season").addEventListener("change", () => {
+    if (!okToLeave("Changing the season")) { $("#season").value = state.season; return; }
+    say("", "");
+    load($("#season").value).catch((e) => say("error", esc(e.message)));
+  });
 
   // ---------- review ----------
   function collect() {
@@ -249,8 +343,12 @@
     }
     const lines = [];
     const count = new Map();
+    let lastSide = "";
     for (const { sides: [a, b] } of entry.games) {
-      for (const [s, o] of [[a, b], [b, a]]) for (const p of s.players) {
+      // Same order as the server writes (lib/core.js validateNight)
+      const ordered = lastSide === `${a.team}|${a.score}|${b.score}` ? [[b, a], [a, b]] : [[a, b], [b, a]];
+      lastSide = `${ordered[1][0].team}|${ordered[1][0].score}|${ordered[1][1].score}`;
+      for (const [s, o] of ordered) for (const p of s.players) {
         lines.push(`${p.name}${p.guest ? "*" : ""},${entry.date},${s.score},${o.score},${s.team}`);
         if (!p.guest) count.set(p.name, (count.get(p.name) || 0) + 1);
       }
@@ -282,6 +380,7 @@
         season: state.season, baseSha: state.sha, baseNight, replace: $("#replace").checked, entry: pending.entry,
       });
       const link = r.commit ? ` <a href="${esc(r.commit)}" target="_blank" rel="noopener">See the change</a>.` : "";
+      clearDraft();
       say("ok", r.unchanged ? "Nothing changed: those results were already saved."
         : `Saved ${esc(r.date)}. The website will show it in about 2 minutes.${link}`);
       await load(state.season);
@@ -313,8 +412,9 @@
   $("#start-season").addEventListener("click", async () => {
     const iso = $("#first-date").value;
     if (!iso) { say("error", "Pick the date of the first game of the new season."); return; }
-    const next = `S${Number(state.current.slice(1)) + 1}`;
-    if (!confirm(`Create Season ${next.slice(1)} starting ${isoToUk(iso)}? Only do this when Season ${state.current.slice(1)} is finished.`)) return;
+    const latest = state.seasons[state.seasons.length - 1];
+    const next = `S${Number(latest.slice(1)) + 1}`;
+    if (!confirm(`Create Season ${next.slice(1)} starting ${isoToUk(iso)}? Only do this when Season ${latest.slice(1)}'s last result is in.`)) return;
     try {
       const r = await api("/api/new-season", { firstDate: isoToUk(iso), expected: next });
       say("ok", `Season ${esc(r.season.slice(1))} created.`);

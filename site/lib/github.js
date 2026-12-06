@@ -17,7 +17,7 @@ async function gh(env, path, init = {}) {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "latchmere-league-site",
+      "User-Agent": "tnf-league-site",
       ...(init.body ? { "Content-Type": "application/json" } : {}),
     },
   });
@@ -31,6 +31,9 @@ const b64encode = (s) => {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 };
+
+/** Waits between retries after a clash, so GitHub's reads can catch up with a write. */
+export const backoff = (attempt) => new Promise((r) => setTimeout(r, [0, 300, 1000][attempt] ?? 1000));
 
 /** Returns { text, sha } or null if the file doesn't exist. */
 export async function readFile(env, path) {
@@ -60,7 +63,12 @@ export async function listSeasons(env) {
  * Writes a file. Pass the sha the change was based on (null to create a new file).
  * Returns { ok: true, commit } or { ok: false, conflict: true } if the file changed meanwhile.
  */
+// The only files the website may change. Everything else in the repo (including the site's own code)
+// is refused here, whatever a function asks for.
+const WRITABLE = /^data\/(S\d{1,3}_results|players|aliases)\.csv$/;
+
 export async function writeFile(env, path, text, sha, message) {
+  if (!WRITABLE.test(path)) throw new UserError(`The website can't change ${path}.`, 500);
   const { repo, branch } = cfg(env);
   const body = { message, content: b64encode(text), branch };
   if (sha) body.sha = sha;

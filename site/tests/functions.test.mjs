@@ -16,6 +16,7 @@ import { onRequestPost as save } from "../functions/api/save.js";
 import { onRequestPost as addPlayer } from "../functions/api/players.js";
 import { onRequestPost as newSeason } from "../functions/api/new-season.js";
 import { fields, parseCsv } from "../lib/core.js";
+import { writeFile } from "../lib/github.js";
 
 // Pretend today is Friday 11/12/2026, so 10/12/2026 is the latest night and 17/12 is in the future.
 const RealDate = Date;
@@ -28,7 +29,7 @@ globalThis.Date = class extends RealDate {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(HERE, "..", "..", "data");
 const subtle = webcrypto.subtle;
-const TEAM = "latchmere.cloudflareaccess.com";
+const TEAM = "tnf.cloudflareaccess.com";
 const AUD = "test-aud-123";
 const REPO = "owner/football_table";
 
@@ -82,11 +83,13 @@ globalThis.fetch = async (url, init = {}) => {
 
 const env = { GITHUB_TOKEN: "test-token", GITHUB_REPO: REPO, GITHUB_BRANCH: "main", ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
 
-async function call(handler, { method = "GET", url = "https://latchmere.pages.dev/api/x", body, jwt, origin, envOver } = {}) {
+async function call(handler, { method = "GET", url = "https://tnf-latch.pages.dev/api/x", body, jwt, origin, envOver, contentType } = {}) {
   const headers = new Headers();
   if (jwt !== null) headers.set("Cf-Access-Jwt-Assertion", jwt ?? (await token()));
-  if (body !== undefined) headers.set("Content-Type", "application/json");
-  if (origin) headers.set("Origin", origin);
+  if (body !== undefined) headers.set("Content-Type", contentType ?? "application/json");
+  // Browsers send Origin on every POST from the page; tests pass origin: null to leave it out.
+  const o = origin === undefined && method !== "GET" ? new URL(url).origin : origin;
+  if (o) headers.set("Origin", o);
   const request = new Request(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const ctx = { request, env: { ...env, ...envOver }, data: {} };
   ctx.next = () => handler(ctx);
@@ -163,6 +166,17 @@ await test("optional ALLOWED_EMAILS list is enforced", async () => {
 await test("cross-site POST is refused", async () => {
   const r = await call(save, { method: "POST", body: {}, origin: "https://evil.example" });
   assert.equal(r.status, 403);
+  assert.equal((await call(save, { method: "POST", body: {}, origin: null })).status, 403, "no Origin");
+  assert.equal((await call(save, { method: "POST", body: {}, contentType: "text/plain; application/json" })).status, 415);
+});
+await test("tokens without an expiry or issuer are refused", async () => {
+  assert.equal((await call(getSeason, { jwt: await token({ exp: undefined }) })).status, 401);
+  assert.equal((await call(getSeason, { jwt: await token({ iss: undefined }) })).status, 401);
+});
+await test("the functions can only write the data CSVs", async () => {
+  for (const p of ["site/functions/api/save.js", ".github/workflows/x.yml", "data/../site/build.py", "data/notes.txt"]) {
+    await assert.rejects(writeFile(env, p, "x", null, "x"), /can't change/, p);
+  }
 });
 
 let s6;
@@ -201,11 +215,13 @@ await test("replaying past nights rewrites every season CSV byte for byte", asyn
         if (!paired || !entry.games.length || night.some((l) => /^NoGame/.test(l)) || !contiguous ||
             night.some((l) => !fields(l)[2])) { replay.skipped++; continue; }
         const multi = entry.games.length > 1;
-        // Take the night out, then enter it again
+        // Take the night out (leaving a blank fixture row, as the season files have), then enter it again
+        const at = csv.lines.findIndex((l) => fields(l)[1] === date);
         const without = csv.lines.filter((l) => fields(l)[1] !== date);
+        without.splice(at, 0, `,${date},,,`);
         files.set(p, [csv.header, ...without].join("\n") + "\n");
         const r = await call(save, {
-          method: "POST", url: "https://latchmere.pages.dev/api/save",
+          method: "POST", url: "https://tnf-latch.pages.dev/api/save",
           body: { season, baseSha: sha(files.get(p)), baseNight: [], replace: false, entry },
         });
         assert.equal(r.status, 200, `${season} ${date}: ${JSON.stringify(r.json)}`);
@@ -240,7 +256,7 @@ const good = (over = {}) => ({
   ],
   ...over,
 });
-const post = (handler, body, extra = {}) => call(handler, { method: "POST", url: "https://latchmere.pages.dev/api/x", body, ...extra });
+const post = (handler, body, extra = {}) => call(handler, { method: "POST", url: "https://tnf-latch.pages.dev/api/x", body, ...extra });
 
 await test("validation: unknown regular, wrong team size, duplicates, bad score, future date", async () => {
   const cases = [
@@ -283,7 +299,15 @@ await test("a new night fills the blank fixture rows for that date", async () =>
   const i = lines.findIndex((l) => l.includes("10/12/2026"));
   assert.ok(lines[i - 1].includes("03/12/2026"));
   assert.match(commits.at(-1).message, /Add S6 results 10\/12\/2026: Whites 18-21 Colours/);
-  assert.match(commits.at(-1).message, /by organiser$/);
+  // The repo is public: no email in the commit, unless ORGANISER_NAMES gives a nickname
+  assert.match(commits.at(-1).message, /Entered on the website$/);
+  assert.ok(!commits.some((c) => /organiser|@/.test(c.message)), "no email in any commit message");
+  const e2 = good({ date: "03/12/2026" });
+  const night = files.get("data/S6_results.csv").split("\n").filter((l) => /^[^,].*03\/12\/2026/.test(l));
+  const r2 = await call(save, { method: "POST", body: { season: "S6", baseSha: base(), baseNight: night, replace: true, entry: e2 },
+    envOver: { ORGANISER_NAMES: "someone@x.com=Sam, Organiser@Example.com=Ed" } });
+  assert.equal(r2.status, 200, JSON.stringify(r2.json));
+  assert.match(commits.at(-1).message, /Entered on the website by Ed$/);
 });
 
 await test("saving over an existing night needs Replace", async () => {
@@ -390,6 +414,20 @@ await test("double-header: two games and 0-0 bonus rows in one save", async () =
   assert.equal(files.get("data/S6_results.csv").split("\n").filter((l) => l.includes("10/12/2026")).length, 20);
 });
 
+await test("two games with the same score on one night are written so they stay apart", async () => {
+  const p = (names) => names.map((name) => ({ name, guest: false }));
+  const g1 = [{ team: "Whites", score: 10, players: p(["Helmet", "Gummy", "Einstein", "Novak", "Wilf"]) },
+              { team: "Colours", score: 8, players: p(["Aladdin", "JD", "Biggie", "Golfer", "Zola"]) }];
+  const g2 = [{ team: "Colours", score: 8, players: p(["Calz", "Kim", "Noel", "Snoop", "Venus"]) },
+              { team: "Whites", score: 10, players: p(["Chef", "Cucky", "Gilet", "Keysey", "Pinkman"]) }];
+  const night = files.get("data/S6_results.csv").split("\n").filter((l) => /^[^,].*10\/12\/2026/.test(l));
+  const r = await post(save, { season: "S6", baseSha: base(), baseNight: night, replace: true,
+    entry: { date: "10/12/2026", bonus: false, games: [{ sides: g1 }, { sides: g2 }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const teams = files.get("data/S6_results.csv").split("\n").filter((l) => l.includes("10/12/2026")).map((l) => fields(l)[4]);
+  assert.deepEqual(teams, [...Array(5).fill("Whites"), ...Array(5).fill("Colours"), ...Array(5).fill("Whites"), ...Array(5).fill("Colours")]);
+});
+
 await test("add player: new name added, duplicate refused", async () => {
   const r = await post(addPlayer, { name: "Newbie" });
   assert.equal(r.status, 200, JSON.stringify(r.json));
@@ -402,12 +440,25 @@ await test("add player: new name added, duplicate refused", async () => {
 });
 
 await test("start new season creates S7 with blank fixtures, once", async () => {
+  const early = await post(newSeason, { firstDate: "03/12/2026", expected: "S7" });
+  assert.equal(early.status, 400, "can't start before S6's last result");
   const r = await post(newSeason, { firstDate: "03/06/2027", expected: "S7" });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const t = files.get("data/S7_results.csv");
   assert.ok(t.startsWith("Name,Date,GF,GA,Team\n,03/06/2027,,,\n"));
   assert.equal(t.trim().split("\n").length, 1 + 52 * 10);
   assert.equal((await post(newSeason, { firstDate: "03/06/2027", expected: "S7" })).status, 409);
+  assert.ok(!files.has("data/S8_results.csv"));
+});
+
+await test("a season started early: the Enter page stays on S6 and S7 refuses S6's nights", async () => {
+  const r = await call(getSeason);
+  assert.equal(r.json.current, "S6");
+  assert.equal(r.json.season, "S6");
+  const s7 = sha(files.get("data/S7_results.csv"));
+  const r2 = await post(save, { season: "S7", baseSha: s7, baseNight: [], entry: good() });
+  assert.equal(r2.status, 400);
+  assert.match(r2.json.error, /before Season 7 starts \(03\/06\/2027\)/);
 });
 
 console.log(`\n${passed} tests passed${process.exitCode ? ", some FAILED" : ""}`);

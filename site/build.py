@@ -12,8 +12,10 @@ Cloudflare Pages runs this on every push. It:
 import html
 import json
 import math
+import os
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +31,7 @@ DATA = ROOT / "data"
 DIST = HERE / "dist"
 STATIC = HERE / "static"
 
-SITE_NAME = "Latchmere 5-a-side"
+SITE_NAME = "TNF"
 
 # Bump chart highlight colours, in fixed order (validated categorical palette)
 HIGHLIGHT_COLOURS = ["#257de0", "#f47230", "#00b894", "#f2a600",
@@ -114,12 +116,13 @@ def page(title, season, seasons, current, section, body, extra_head=""):
 """
 
 
-def table_html(df, cols, cls="", index_label=None, index_values=None, raw_cols=(), caption=None):
-    """Generic table. raw_cols hold pre-escaped HTML."""
+def table_html(df, cols, cls="", index_label=None, index_values=None, raw_cols=(), caption=None, minor_cols=()):
+    """Generic table. raw_cols hold pre-escaped HTML. minor_cols are hidden on phones (see style.css)."""
     head = ""
     if index_label is not None:
         head += f'<th class="idx">{e(index_label)}</th>'
-    head += "".join(f"<th>{e(c)}</th>" for c in cols)
+    mc = lambda c: ' class="minor"' if c in minor_cols else ""
+    head += "".join(f"<th{mc(c)}>{e(c)}</th>" for c in cols)
     rows = []
     for i, (_, r) in enumerate(df.iterrows()):
         cells = ""
@@ -128,11 +131,11 @@ def table_html(df, cols, cls="", index_label=None, index_values=None, raw_cols=(
         for c in cols:
             v = r[c]
             if c in raw_cols:
-                cells += f"<td>{v}</td>"
+                cells += f"<td{mc(c)}>{v}</td>"
             else:
                 if v is None or (isinstance(v, float) and math.isnan(v)) or v is pd.NA:
                     v = ""
-                cells += f"<td>{e(v)}</td>"
+                cells += f"<td{mc(c)}>{e(v)}</td>"
         rows.append(f"<tr>{cells}</tr>")
     cap = f"<caption>{e(caption)}</caption>" if caption else ""
     return (f'<div class="scroll"><table class="{cls}">{cap}<thead><tr>{head}</tr></thead>'
@@ -190,11 +193,15 @@ def build_season(season, seasons, current):
   <button class="save-img" data-target="#league-table" data-name="{season.lower()}-gw{gw}-table">Save image</button>
 </div>
 <p class="sub">{e(title_bits)}</p>
-<label class="form-pick note">Form: last <select id="form-length">
+<div class="table-opts note">
+<label class="form-pick">Form: last <select id="form-length">
   <option>3</option><option selected>5</option><option>8</option><option>10</option><option value="all">all</option>
 </select> results</label>
+<label class="all-cols"><input type="checkbox" id="all-cols"> All columns</label>
+</div>
 <div id="league-table" data-title="{e(SITE_NAME)} · Season {season[1:]} · GW {gw}">
-{table_html(t, cols, cls="league", index_label=f"GW {gw}", index_values=list(table.index), raw_cols=("Player", "Form"))}
+{table_html(t, cols, cls="league", index_label=f"GW {gw}", index_values=list(table.index), raw_cols=("Player", "Form"),
+            minor_cols=("MW", "ML", "GF", "GA", "Par%", "W%"))}
 </div>
 <details class="rules"><summary>How points work</summary>
 <p>Win by 7 or more ⏫ +1.5 · win 🔼 +1 · draw ➖ +0.5 · loss 🔽 −1 · lose by 7 or more ⏬ −1.5.
@@ -208,22 +215,20 @@ A 0–0 bonus row for playing both games on a double-header night counts as a dr
     nights = []
     for date, night in games.sort_values("Date", ascending=False).groupby("Date", sort=False):
         blocks = []
-        sides = {k: g for k, g in night.groupby(["Team", "GF", "GA"], sort=False)}
+        bonus_names = list(night.loc[night["Bonus"], "Name"])
+        night = night[~night["Bonus"]].sort_values("Row")
+        sides = {k: g for k, g in night.groupby(["Team", "GF", "GA", "Side"], sort=False)}
         used = set()
-        bonus_names = []
-        for (team, gf, ga), g in sides.items():
-            if (team, gf, ga) in used:
+        for (team, gf, ga, n), g in sides.items():
+            if (team, gf, ga, n) in used:
                 continue
             if gf == 0 and ga == 0 and g["Name"].str.startswith("NoGame").all():
                 blocks.append('<div class="game nogame">No game this week</div>')
-                used.add((team, gf, ga))
+                used.add((team, gf, ga, n))
                 continue
-            if gf == 0 and ga == 0 and g["Bonus"].all():
-                bonus_names += list(g["Name"])
-                used.add((team, gf, ga))
-                continue
-            opp = next((k for k in sides if k not in used and k[0] != team and k[1] == ga and k[2] == gf), None)
-            used.add((team, gf, ga))
+            opp = next((k for k in sides if k not in used and k[0] != team and k[1] == ga and k[2] == gf
+                        and k[3] == n), None)
+            used.add((team, gf, ga, n))
             if opp:
                 used.add(opp)
             left_names = ", ".join(player_link(season, n, links) for n in sorted(g["Name"]))
@@ -290,7 +295,7 @@ A 0–0 bonus row for playing both games on a double-header night counts as a dr
     h2h = lg.head_to_head(played)
     colours = lg.player_colours(played)
     attend = lg.consecutive_weeks(league).set_index("Player")
-    table_by_name = table.reset_index().set_index("Name")
+    table_by_name = table.rename_axis("Position").reset_index().set_index("Name")
     for name in names:
         pages[f"players/{links[name]}/"] = page(
             f"{name} · Season {season[1:]}", season, seasons, current, f"players/{links[name]}/",
@@ -349,7 +354,7 @@ def chart_body(season, ranked, links, gw):
     chips = "".join(
         f'<button class="chip" data-name="{e(n)}" aria-pressed="false">{int(latest[n])}. {e(n)}</button>'
         for n in latest.index)
-    data = json.dumps({"colours": HIGHLIGHT_COLOURS, "default": top})
+    data = json.dumps({"colours": HIGHLIGHT_COLOURS, "default": top}).replace("<", "\\u003c")
     return f"""
 <div class="head-row">
   <h1>Bump chart</h1>
@@ -436,7 +441,7 @@ red a losing one. Pairs with fewer than {lg.MIN_GAMES_TOGETHER} games are faded.
 def player_body(season, name, links, table_by_name, games, league, streaks, attend, freq,
                 best_worst, rec_all, gw, h2h, colours):
     r = table_by_name.loc[name]
-    pos = int(r.iloc[0])  # the rank column ("GW n")
+    pos = int(r["Position"])
     stats = [("Position", pos), ("Points", fmt_pts(r["Pts"])), ("Played", int(r["MP"])),
              ("W-D-L", f'{int(r["W"])}-{int(r["D"])}-{int(r["L"])}'), ("Margies", f'{int(r["MW"])} won · {int(r["ML"])} lost'),
              ("Goal difference", int(r["GD"])), ("Par%", int(r["Par%"])), ("W%", int(r["W%"]))]
@@ -599,6 +604,26 @@ Players are shown under their latest name.</p>
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+def run_function_tests():
+    """Runs the Enter results tests (tests/functions.test.mjs) so a broken save function is never
+    published. Needs Node. On Cloudflare (CF_PAGES is set) a missing Node is an error; on your own
+    computer the tests are skipped with a note if Node isn't installed."""
+    if "--skip-function-tests" in sys.argv:
+        return
+    node = shutil.which("node")
+    if not node:
+        if os.environ.get("CF_PAGES"):
+            sys.exit("Node isn't available, so the Enter results tests couldn't run. The site was not published.")
+        print("Note: Node isn't installed, so the Enter results tests were skipped (Cloudflare runs them).")
+        return
+    r = subprocess.run([node, str(HERE / "tests" / "functions.test.mjs")], cwd=HERE,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        print(r.stdout[-4000:], r.stderr[-4000:])
+        sys.exit("The Enter results tests failed. The site was not published.")
+    print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "Enter results tests passed")
+
+
 def main():
     seasons = season_ids()
     if not seasons:
@@ -607,10 +632,6 @@ def main():
     # created from the Enter results page becomes current once its first night is saved).
     current = next((s for s in reversed(seasons) if has_results(s)), seasons[-1])
 
-    if "--skip-notebook-check" not in sys.argv:
-        import check_against_notebooks
-        check_against_notebooks.main()   # exits with an error if the site and notebooks disagree
-
     errors, warnings = checks.check_all(DATA, seasons)
     for w in warnings:
         print(f"WARNING {w['season']} line {w['line']}: {w['message']}")
@@ -618,6 +639,12 @@ def main():
         for err in errors:
             print(f"ERROR {err['season']} line {err['line']}: {err['message']}")
         sys.exit(f"\n{len(errors)} data error(s). Fix the CSV rows above; the site was not published.")
+
+    if "--skip-notebook-check" not in sys.argv:
+        import check_against_notebooks
+        check_against_notebooks.main()   # exits with an error if the site and notebooks disagree
+
+    run_function_tests()
 
     if DIST.exists():
         shutil.rmtree(DIST)

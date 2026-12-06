@@ -134,7 +134,7 @@ table.grid-table th.rot span { writing-mode: vertical-rl; transform: rotate(180d
 table.grid-table th.rowh { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; font-size: 13px; }
 table.grid-table td { padding: 3px 4px; text-align: center; min-width: 40px; line-height: 1.1; border: 1px solid var(--grid); }
 table.grid-table td b { display: block; font-size: 13px; }
-table.grid-table td i { display: block; font-style: normal; font-size: 10px; color: var(--muted); }
+table.grid-table td i { display: block; font-style: normal; font-size: 12px; color: var(--muted); }
 table.grid-table td.pos { background: rgba(var(--pos), var(--a)); }
 table.grid-table td.neg { background: rgba(var(--neg), var(--a)); }
 table.grid-table td.self { background: var(--grid); }
@@ -163,7 +163,8 @@ ul.warnings { padding-left: 18px; font-size: 13px; }
 .game-head { justify-content: space-between; }
 .game-head h2 { margin: 0; font-size: 16px; }
 .game-head h2:empty { display: none; }
-.form-pick { display: inline-flex; gap: 6px; align-items: center; margin: 0 0 8px; }
+.form-pick { display: inline-flex; gap: 6px; align-items: center; }
+.table-opts { margin: 0 0 8px; }
 .form-pick select { padding: 2px 6px; }
 table.games td:last-child { text-align: left; white-space: normal; min-width: 180px; }
 table.alltime td:nth-child(2) { position: sticky; left: 0; background: var(--surface); }
@@ -174,3 +175,19 @@ th.sortable::after { content: "↕"; opacity: .3; margin-left: 3px; font-size: 1
 th[aria-sort=ascending]::after { content: "▲"; opacity: 1; }
 th[aria-sort=descending]::after { content: "▼"; opacity: 1; }
 th[aria-sort] { color: var(--text); }
+
+/* Phones: hide the less-used league table columns so Pts and Form fit without scrolling sideways.
+   "All columns" brings them back. Save image always includes every column. */
+.table-opts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.all-cols { display: none; }
+@media (max-width: 600px) {
+  .all-cols { display: inline-flex; gap: 4px; align-items: center; }
+  #league-table:not(.show-all) .minor { display: none; }
+  table.league th, table.league td { padding: 6px 3px; }
+  table.league td.idx, table.league th.idx { padding-left: 6px; font-size: 12px; }
+  table.league .form { letter-spacing: 0; word-spacing: -3px; font-size: 11px; }
+  th.sortable:not([aria-sort])::after { display: none; }   /* arrows only on the sorted column */
+}
+
+/* 16px form controls so phones don't zoom in on every tap */
+.field input, .field select, .slot select, .slot input[type=text], .team-name { font-size: 16px; }

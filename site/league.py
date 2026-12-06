@@ -11,9 +11,11 @@ so the website and the notebooks share one set of rules:
 - A deliberate 0-0 row for a player who has another game that night is a
   double-header bonus: it counts in the table (+0.5, and in MP), but not in the
   partner or streak stats.
-- Names are never merged. Blank fixture rows (a date with no name or score) are skipped.
+- Other names a regular has used are shown under one name (data/aliases.csv). Blank fixture
+  rows (a date with no name or score) are skipped.
+- Two games on one night with the same colour and score are kept apart by CSV row order.
 
-tests/check_against_notebooks.py runs the notebooks' own code on every season and
+check_against_notebooks.py runs the notebooks' own code on every season and
 checks that these functions give the same answers.
 """
 from itertools import combinations
@@ -56,9 +58,34 @@ def score_games(df, margie=MARGIE):
     rows_that_night = df.groupby(["Name", "Date"])["Name"].transform("size")
     df["Bonus"] = (df["GF"] == 0) & (df["GA"] == 0) & (rows_that_night > 1) & ~df["Ringer"]
 
-    # One id per team per game, so two games on the same night are kept apart
-    df["Match"] = df.groupby(["Date", "Team", "GF", "GA"]).ngroup()
+    # One id per team per game, so two games on the same night are kept apart.
+    # Website addition: "Side" also keeps apart two games on one night with the same colour and
+    # score (e.g. Whites 10-8 twice), using the order of the rows in the CSV. 0 for every
+    # other side, so the result is the same as the notebooks' grouping.
+    df["Side"] = side_numbers(df)
+    df["Match"] = df.groupby(["Date", "Team", "GF", "GA", "Side"]).ngroup()
     return df.sort_values(["Date", "Name"]).reset_index(drop=True)
+
+
+def side_numbers(df):
+    """Numbers repeated sides on a night: 0 for the first Whites 10-8, 1 for a second one, and so on.
+
+    Rows are read in CSV order (the "Row" column). A new side starts when the colour and score
+    change from the row before and that colour and score were already used that night, or when a
+    name repeats within the side. Bonus 0-0 rows are left at 0."""
+    side = pd.Series(0, index=df.index)
+    if "Row" not in df.columns:
+        return side
+    real = df[~df["Bonus"]] if "Bonus" in df.columns else df
+    for _, night in real.sort_values("Row").groupby("Date", sort=False):
+        count, prev, names = {}, None, set()
+        for idx, name, key in zip(night.index, night["Name"], zip(night["Team"], night["GF"], night["GA"])):
+            if key != prev or name in names:
+                count[key] = count.get(key, -1) + 1
+                prev, names = key, set()
+            names.add(name)
+            side[idx] = count[key]
+    return side
 
 
 def load_aliases(path):
@@ -322,7 +349,7 @@ def game_list(games):
     """One row per game: Date, Gameweek, the two sides, scores, margin and total goals.
     0-0 bonus rows and NoGame* weeks are not games. Ringers count (a game is a game)."""
     real = games[~games["Bonus"] & ~games["Name"].str.startswith("NoGame")]
-    sides = (real.groupby(["Date", "Team", "GF", "GA"], sort=True)
+    sides = (real.groupby(["Date", "Team", "GF", "GA", "Side"], sort=True)
              .agg(Names=("Name", list), Gameweek=("Gameweek", "first")).reset_index())
     out, used = [], set()
     for i, s in sides.iterrows():
@@ -330,7 +357,8 @@ def game_list(games):
             continue
         used.add(i)
         opp = sides[(sides["Date"] == s["Date"]) & (sides["Team"] != s["Team"]) &
-                    (sides["GF"] == s["GA"]) & (sides["GA"] == s["GF"]) & ~sides.index.isin(used)]
+                    (sides["GF"] == s["GA"]) & (sides["GA"] == s["GF"]) &
+                    (sides["Side"] == s["Side"]) & ~sides.index.isin(used)]
         if opp.empty:
             continue  # scores that don't mirror: the data checks report these
         j = opp.index[0]
@@ -380,8 +408,9 @@ def head_to_head(played):
     """For each player and each regular opponent: games against and the player's W-D-L."""
     rows = []
     real = played  # league rows without bonus 0-0s
-    for (date, team, gf, ga), side in real.groupby(["Date", "Team", "GF", "GA"]):
-        opp = real[(real["Date"] == date) & (real["Team"] != team) & (real["GF"] == ga) & (real["GA"] == gf)]
+    for (date, team, gf, ga, n), side in real.groupby(["Date", "Team", "GF", "GA", "Side"]):
+        opp = real[(real["Date"] == date) & (real["Team"] != team) & (real["GF"] == ga) & (real["GA"] == gf)
+                   & (real["Side"] == n)]
         w, d, l = int(gf > ga), int(gf == ga), int(gf < ga)
         for p in side["Name"]:
             for o in opp["Name"]:

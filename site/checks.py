@@ -4,8 +4,8 @@ Data checks run by the build on every season CSV.
 Errors stop the publish, so the last good version of the site stays live.
 Warnings are published anyway and listed on the Enter results page.
 
-Nights that are known to be fine (for example the S5 double-header nights) are
-listed in known_ok.json, and nothing is reported for them.
+Nights that are known to be fine can be listed in known_ok.json. Their warnings
+are not reported; errors always are.
 """
 import csv
 import json
@@ -37,11 +37,8 @@ def load_players(data_dir):
 
 
 def load_aliases(data_dir):
-    path = Path(data_dir) / "aliases.csv"
-    if not path.exists():
-        return {}
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        return {r["Alias"].strip(): r["Name"].strip() for r in csv.DictReader(f) if r.get("Alias", "").strip()}
+    from league import load_aliases as load
+    return load(Path(data_dir) / "aliases.csv")
 
 
 def check_season(path, season, players=None, check_new_names=False, known_ok=frozenset(), aliases=None):
@@ -50,8 +47,8 @@ def check_season(path, season, players=None, check_new_names=False, known_ok=fro
 
     def add(kind, line, date, msg):
         item = {"season": season, "line": line, "date": date, "message": msg}
-        if (season, date) in known_ok:
-            return  # a night that has been checked and marked OK
+        if kind == "warning" and (season, date) in known_ok:
+            return  # a night that has been checked and marked OK (errors are always reported)
         (errors if kind == "error" else warnings).append(item)
 
     with open(path, newline="", encoding="utf-8-sig") as f:
@@ -70,9 +67,11 @@ def check_season(path, season, players=None, check_new_names=False, known_ok=fro
                 add("error", line_no, "", f"'{name}' has no date")
                 continue
             try:
+                if not re.fullmatch(r"\d{2}/\d{2}/\d{4}", date):
+                    raise ValueError
                 datetime.strptime(date, "%d/%m/%Y")
             except ValueError:
-                add("error", line_no, date, f"'{date}' is not a dd/mm/yyyy date")
+                add("error", line_no, date, f"'{date}' is not a dd/mm/yyyy date (two-digit day and month)")
                 continue
             if not name:
                 add("error", line_no, date, "A score with no name")
@@ -97,36 +96,7 @@ def check_season(path, season, players=None, check_new_names=False, known_ok=fro
 
     for date, night in by_date.items():
         first_line = night[0]["line"]
-        sides = Counter((r["team"], r["gf"], r["ga"]) for r in night)
-
-        # Scores must mirror: Whites 18-21 needs a Colours 21-18 on the same night
-        for (team, gf, ga) in sides:
-            if gf == 0 and ga == 0:
-                continue  # double-header bonus rows and NoGame* weeks
-            if not any(t != team and g == ga and a == gf for (t, g, a) in sides):
-                add("error", first_line, date,
-                    f"{team} {gf}-{ga} has no opposing team with {ga}-{gf} on {date}")
-
-        # Teams should have 5 players (0-0 bonus rows aside)
-        for (team, gf, ga), n in sides.items():
-            if gf == 0 and ga == 0:
-                continue
-            if n != 5:
-                add("warning", first_line, date, f"{team} ({gf}-{ga}) has {n} players on {date}, not 5")
-
-        # The same player twice in one game, or in more games than were played that night
-        # (0-0 bonus rows aside; a double-header has a player in both games on purpose)
-        real = [r for r in night if not (r["gf"] == 0 and r["ga"] == 0)]
-        n_games = max(1, len({(r["team"], r["gf"], r["ga"]) for r in real}) // 2)
-        per_game = Counter((r["name"], tuple(sorted([r["gf"], r["ga"]]))) for r in real)
-        flagged = set()
-        for (name, _), n in per_game.items():
-            if n > 1 and not is_ringer(name):
-                flagged.add(name)
-                add("warning", first_line, date, f"'{name}' appears twice in the same game on {date}")
-        for name, n in Counter(r["name"] for r in real).items():
-            if n > n_games and name not in flagged and not is_ringer(name):
-                add("warning", first_line, date, f"'{name}' appears {n} times on {date}")
+        check_night(night, date, first_line, add)
 
     if check_new_names and players is not None:
         seen = set()
@@ -138,6 +108,79 @@ def check_season(path, season, players=None, check_new_names=False, known_ok=fro
                     f"'{n}' isn't on the players list. Check the spelling, or add them to data/players.csv")
 
     return errors, warnings
+
+
+def side_numbers(real):
+    """Same rule as league.side_numbers: rows in CSV order; a new side starts when the colour and
+    score change from the row before and were already used that night, or when a name repeats.
+    Returns a list of numbers (0 for the first Whites 10-8 of the night, 1 for a second one...)."""
+    count, prev, names, out = {}, None, set(), []
+    for r in real:
+        key = (r["team"], r["gf"], r["ga"])
+        if key != prev or r["name"] in names:
+            count[key] = count.get(key, -1) + 1
+            prev, names = key, set()
+        names.add(r["name"])
+        out.append(count[key])
+    return out
+
+
+def check_night(night, date, first_line, add):
+    rows_per_name = Counter(r["name"] for r in night)
+
+    def is_bonus(r):  # same rule as league.score_games
+        return r["gf"] == 0 and r["ga"] == 0 and rows_per_name[r["name"]] > 1 and not is_ringer(r["name"])
+
+    real = [r for r in night if not is_bonus(r)]
+    for r, n in zip(real, side_numbers(real)):
+        r["side"] = n
+    sides = Counter((r["team"], r["gf"], r["ga"], r["side"]) for r in real)
+    same_score_hint = (" If two games that night had the same score, enter each game's two teams together, "
+                       "one game after the other.")
+
+    # Scores must mirror: Whites 18-21 needs a Colours 21-18 on the same night
+    for (team, gf, ga, n) in sides:
+        if gf == 0 and ga == 0:
+            continue  # NoGame* weeks and 0-0 rows are checked below
+        if not any(t != team and g == ga and a == gf and m == n for (t, g, a, m) in sides):
+            hint = same_score_hint if any(k[:3] == (team, gf, ga) and k[3] != n for k in sides) else ""
+            add("error", first_line, date, f"{team} {gf}-{ga} has no opposing team with {ga}-{gf} on {date}.{hint}")
+
+    # Teams should have 5 players. More than 8 means two teams have been run together.
+    for (team, gf, ga, n), count in sides.items():
+        if gf == 0 and ga == 0:
+            continue
+        if count > 8:
+            add("error", first_line, date, f"{team} ({gf}-{ga}) has {count} players on {date}, so two teams "
+                                           f"have been run together.{same_score_hint}")
+        elif count != 5:
+            add("warning", first_line, date, f"{team} ({gf}-{ga}) has {count} players on {date}, not 5")
+
+    # A 0-0 row for someone with no other game that night counts as a real draw. Fine for a real
+    # 0-0 game (both teams have 0-0 rows), but a lone one is probably a bonus row for a missing game.
+    zero_teams = {r["team"] for r in real if r["gf"] == 0 and r["ga"] == 0 and not r["name"].startswith("NoGame")}
+    if len(zero_teams) < 2:
+        for r in real:
+            if r["gf"] == 0 and r["ga"] == 0 and not is_ringer(r["name"]) and not r["name"].startswith("NoGame"):
+                add("warning", r["line"], date, f"'{r['name']}' has a 0-0 row but no other game on {date}, so it "
+                                                f"counts as a real draw. Is their other game missing?")
+
+    # The same player twice in one game, or in more games than were played that night
+    first_team = real[0]["team"] if real else ""
+    def game_of(r):
+        score = (r["gf"], r["ga"]) if r["team"] == first_team else (r["ga"], r["gf"])
+        return score, r["side"]
+    games = {game_of(r) for r in real if not (r["gf"] == 0 and r["ga"] == 0)}
+    n_games = max(1, len(games))
+    per_game = Counter((r["name"], game_of(r)) for r in real)
+    flagged = set()
+    for (name, _), n in per_game.items():
+        if n > 1 and not is_ringer(name) and name not in flagged:
+            flagged.add(name)
+            add("warning", first_line, date, f"'{name}' appears twice in the same game on {date}")
+    for name, n in Counter(r["name"] for r in real).items():
+        if n > n_games and name not in flagged and not is_ringer(name):
+            add("warning", first_line, date, f"'{name}' appears {n} times on {date}")
 
 
 def check_all(data_dir, seasons):
@@ -160,7 +203,10 @@ def check_all(data_dir, seasons):
             for r in csv.DictReader(f):
                 n = (r.get("Name") or "").strip()
                 if n and not is_ringer(n) and (r.get("GF") or "").strip():
-                    latest[n] = (int(s[1:]), datetime.strptime(r["Date"].strip(), "%d/%m/%Y"))
+                    try:
+                        latest[n] = (int(s[1:]), datetime.strptime((r.get("Date") or "").strip(), "%d/%m/%Y"))
+                    except ValueError:
+                        pass  # a bad date is reported as an error by check_season
     groups = {}
     for alias, name in aliases.items():
         groups.setdefault(name, {name}).add(alias)

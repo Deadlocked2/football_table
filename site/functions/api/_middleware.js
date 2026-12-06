@@ -8,10 +8,10 @@ export async function onRequest(context) {
     if (request.method !== "GET") {
       // Only accept writes sent by our own page (blocks cross-site form posts).
       const origin = request.headers.get("Origin");
-      if (origin && new URL(origin).host !== new URL(request.url).host) {
-        throw new UserError("Requests must come from the Enter results page.", 403);
-      }
-      if (!(request.headers.get("Content-Type") || "").includes("application/json")) {
+      let sameSite = false;
+      try { sameSite = Boolean(origin) && new URL(origin).host === new URL(request.url).host; } catch { /* bad Origin */ }
+      if (!sameSite) throw new UserError("Requests must come from the Enter results page.", 403);
+      if (!/^application\/json\s*(;|$)/i.test(request.headers.get("Content-Type") || "")) {
         throw new UserError("Expected JSON.", 415);
       }
     }

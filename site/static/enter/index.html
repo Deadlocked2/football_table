@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Enter results · Latchmere 5-a-side</title>
+<title>Enter results · TNF</title>
 <link rel="stylesheet" href="/assets/style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
 </head>
 <body>
 <header class="site">
   <div class="bar">
-    <a class="brand" href="/">Latchmere 5-a-side</a>
+    <a class="brand" href="/">TNF</a>
     <label class="season-pick"><span class="sr">Season</span><select id="season"></select></label>
   </div>
   <nav class="tabs"><a href="/">Table</a><a href="/enter/" aria-current="page">Enter results</a></nav>
@@ -19,7 +19,7 @@
 <main>
   <h1>Enter results</h1>
   <p class="sub" id="who">Loading…</p>
-  <div id="status"></div>
+  <div id="status" role="status" aria-live="polite"></div>
 
   <form id="form" hidden>
     <div class="card">

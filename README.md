@@ -1,4 +1,4 @@
-# Latchmere 5-a-side league table
+# TNF league table
 
 Jupyter notebooks that turn our weekly 5-a-side results into a league table, player stats and a week-by-week position chart.
 
@@ -6,7 +6,7 @@ We play every Thursday night: two teams of five, Whites v Colours (DARKS v BLANC
 
 ## Website
 
-The `site/` folder builds a website from the same CSVs: the league table, results, bump chart, stats and partnerships for every season, plus an **Enter results** page for organisers. It uses the same scoring rules as the notebooks. Every build checks its numbers against the notebooks for all seasons and won't publish if they disagree. See [site/SETUP.md](site/SETUP.md) for how it's hosted on Cloudflare and how to set it up.
+The `site/` folder builds a website from the same CSVs: the league table, results, bump chart, stats and partnerships for every season, plus an **Enter results** page for organisers. It's live at <https://tnf-latch.pages.dev>. It uses the same scoring rules as the notebooks. Every build checks its numbers against the notebooks for all seasons and won't publish if they disagree. See [site/SETUP.md](site/SETUP.md) for how it's hosted on Cloudflare and how to set it up.
 
 `data/players.csv` lists the regular players. It fills the name dropdowns on the Enter results page. `data/aliases.csv` lists other names a regular has used (for example Gazprom, an older name for Wilf), so the website shows each person under one name: the name they used most recently. The season CSVs keep the names as entered, and the notebooks don't use either file.
 

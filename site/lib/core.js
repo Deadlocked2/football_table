@@ -1,5 +1,5 @@
 // Pure helpers shared by the Pages Functions: CSV handling and validation of a night's results.
-// No network access here, so this file can be tested with plain Node (see tests/core.test.mjs).
+// No network access here, so this file can be tested with plain Node (see tests/functions.test.mjs).
 
 export const HEADER = "Name,Date,GF,GA,Team";
 export const MAX_SCORE = 40;
@@ -66,6 +66,28 @@ export function teamsOf(csv) {
   return seen.length >= 2 ? seen.slice(0, 2) : ["Whites", "Colours"];
 }
 
+// ---------- Who saved ----------
+// The repo is public, so commit messages never contain an organiser's email. ORGANISER_NAMES is an
+// optional secret that maps emails to the nickname to show, e.g. "a@x.com=Ed, b@y.com=Sam".
+export function savedBy(env, email) {
+  for (const pair of String(env?.ORGANISER_NAMES || "").split(",")) {
+    const [e, nick] = pair.split("=").map((x) => (x || "").trim());
+    if (e && nick && e.toLowerCase() === String(email || "").toLowerCase() && NAME_RE.test(nick)) return ` by ${nick}`;
+  }
+  return "";
+}
+
+// ---------- Seasons ----------
+// The first date in a season file (results or blank fixtures), or null.
+export function firstDate(csv) {
+  let first = null;
+  for (const r of rowsOf(csv)) {
+    const d = parseDate(r.date);
+    if (d && (!first || d < first)) first = d;
+  }
+  return first;
+}
+
 // ---------- Players ----------
 export function parsePlayers(text) {
   const lines = text.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
@@ -122,6 +144,8 @@ export function validateNight(entry, { players, teams, aliases = {}, today = new
 
   const known = new Set(players);
   const out = [];
+  let lastSide = "";
+  const summary = [];
   const gamesPlayed = new Map();   // regular name -> number of games that night (in first-seen order)
   games.forEach((game, gi) => {
     const label = games.length > 1 ? `Game ${gi + 1}: ` : "";
@@ -136,9 +160,14 @@ export function validateNight(entry, { players, teams, aliases = {}, today = new
       if (!Array.isArray(s.players)) throw new UserError(`${label}each team needs a list of players.`);
     }
     if (a.team === b.team) throw new UserError(`${label}the two teams must be different.`);
+    summary.push(`${a.team} ${a.score}-${b.score} ${b.team}`);
 
     const seen = new Set();
-    for (const [s, opp] of [[a, b], [b, a]]) {
+    // The build keeps two games with the same score apart by row order, so a game never starts
+    // with the same team and score that the game before it ended with.
+    const ordered = lastSide === `${a.team}|${a.score}|${b.score}` ? [[b, a], [a, b]] : [[a, b], [b, a]];
+    lastSide = `${ordered[1][0].team}|${ordered[1][0].score}|${ordered[1][1].score}`;
+    for (const [s, opp] of ordered) {
       const min = notFive ? 1 : 5, max = notFive ? 8 : 5;
       if (s.players.length < min || s.players.length > max) {
         throw new UserError(notFive
@@ -167,7 +196,7 @@ export function validateNight(entry, { players, teams, aliases = {}, today = new
   if (games.length > 1 && entry.bonus) {
     for (const [name, n] of gamesPlayed) if (n > 1) out.push(`${name},${d},0,0,${teams[1]}`);
   }
-  return { date: d, lines: out };
+  return { date: d, lines: out, summary };
 }
 
 /**

@@ -4,8 +4,8 @@
 //   baseSha   : the CSV version the page loaded
 //   baseNight : the CSV lines for that date as the page saw them (to detect a clash)
 //   replace   : true once the organiser has agreed to replace an existing night
-import { readFile, writeFile, listSeasons } from "../../lib/github.js";
-import { applyNight, nightLines, parseAliases, parseCsv, parsePlayers, sameLines, serialise, teamsOf, validateNight, UserError } from "../../lib/core.js";
+import { backoff, readFile, writeFile, listSeasons } from "../../lib/github.js";
+import { applyNight, firstDate, fmtDate, nightLines, parseAliases, parseCsv, parseDate, parsePlayers, sameLines, savedBy, serialise, teamsOf, validateNight, UserError } from "../../lib/core.js";
 
 export async function onRequestPost({ request, env, data }) {
   const body = await request.json().catch(() => { throw new UserError("Couldn't read the request."); });
@@ -20,10 +20,25 @@ export async function onRequestPost({ request, env, data }) {
   const aliasesFile = await readFile(env, "data/aliases.csv");
   const aliases = aliasesFile ? parseAliases(aliasesFile.text) : {};
 
+  // The date must fall inside this season: not before its first date, and not on or after the
+  // first date of the next season (which may have been started early).
+  const nextSeason = seasons[seasons.indexOf(season) + 1];
+  const nextFile = nextSeason ? await readFile(env, `data/${nextSeason}_results.csv`) : null;
+  const nextStart = nextFile ? firstDate(parseCsv(nextFile.text)) : null;
+
   for (let attempt = 0; attempt < 3; attempt++) {
+    await backoff(attempt);
     const file = await readFile(env, path);
     const csv = parseCsv(file.text);
-    const { date, lines } = validateNight(body.entry, { players, aliases, teams: teamsOf(csv) });
+    const { date, lines, summary } = validateNight(body.entry, { players, aliases, teams: teamsOf(csv) });
+    const when = parseDate(date);
+    const start = firstDate(csv);
+    if (start && when < start) {
+      throw new UserError(`${date} is before Season ${season.slice(1)} starts (${fmtDate(start)}). Pick the right season.`);
+    }
+    if (nextStart && when >= nextStart) {
+      throw new UserError(`${date} is in Season ${nextSeason.slice(1)}, which starts ${fmtDate(nextStart)}. Pick that season.`);
+    }
     const existing = nightLines(csv, date);
 
     // Someone changed the file since the page loaded it. That's fine if this night is untouched.
@@ -39,11 +54,8 @@ export async function onRequestPost({ request, env, data }) {
         { code: "exists", current: existing, sha: file.sha });
     }
 
-    const who = data.email.split("@")[0];
     const verb = existing.length ? "Update" : "Add";
-    const games = body.entry.games || [{ sides: body.entry.sides }];
-    const scores = games.map(({ sides: [a, b] }) => `${a.team} ${a.score}-${b.score} ${b.team}`).join("; ");
-    const message = `${verb} ${season} results ${date}: ${scores}\n\nEntered on the website by ${who}`;
+    const message = `${verb} ${season} results ${date}: ${summary.join("; ")}\n\nEntered on the website${savedBy(env, data.email)}`;
     const res = await writeFile(env, path, serialise(applyNight(csv, date, lines)), file.sha, message);
     if (res.ok) return Response.json({ ok: true, date, lines, commit: res.commit, sha: res.sha });
     // GitHub refused because the file changed between our read and write: read again and retry.

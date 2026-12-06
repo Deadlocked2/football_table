@@ -63,8 +63,8 @@ export async function requireOrganiser(request, env) {
   const now = Math.floor(Date.now() / 1000);
   const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
   if (!auds.includes(aud)) throw new UserError("Please sign in again.", 401);
-  if (payload.exp && payload.exp < now - 30) throw new UserError("Your login has expired. Please sign in again.", 401);
-  if (payload.iss && payload.iss !== `https://${domain}`) throw new UserError("Please sign in again.", 401);
+  if (!payload.exp || payload.exp < now - 30) throw new UserError("Your login has expired. Please sign in again.", 401);
+  if (payload.iss !== `https://${domain}`) throw new UserError("Please sign in again.", 401);
 
   const email = String(payload.email || "").toLowerCase();
   if (!email) throw new UserError("Please sign in again.", 401);

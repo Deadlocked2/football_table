@@ -28,6 +28,13 @@
     apply();
   }
 
+  // ---------- All columns on phones ----------
+  const allCols = document.getElementById("all-cols");
+  const leagueBox = document.getElementById("league-table");
+  if (allCols && leagueBox) {
+    allCols.addEventListener("change", () => leagueBox.classList.toggle("show-all", allCols.checked));
+  }
+
   // ---------- Bump chart ----------
   const bump = document.getElementById("bump");
   const dataEl = document.getElementById("bump-data");
@@ -219,7 +226,7 @@
       btn.disabled = true;
       try {
         const canvas = target.tagName.toLowerCase() === "svg" ? await svgToCanvas(target) : tableToCanvas(target);
-        await deliver(canvas, btn.dataset.name || "latchmere");
+        await deliver(canvas, btn.dataset.name || "tnf");
       } catch (err) {
         alert("Sorry, the image couldn't be made: " + err);
       } finally {
