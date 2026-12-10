@@ -33,7 +33,7 @@ const realSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...a) => realSetTimeout(fn, 0, ...a);
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const DATA = path.join(HERE, "..", "..", "data");
+const DATA = path.join(HERE, "data");
 const REPO = "owner/football_table";
 
 // ---------------- fake GitHub ----------------
