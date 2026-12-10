@@ -191,3 +191,123 @@ th[aria-sort] { color: var(--text); }
 
 /* 16px form controls so phones don't zoom in on every tap */
 .field input, .field select, .slot select, .slot input[type=text], .team-name { font-size: 16px; }
+
+/* ---------- Theme switch button (both themes) ---------- */
+.brand { margin-right: auto; }
+.theme-toggle {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  padding: 5px 10px; font-size: 13px; cursor: pointer; color: var(--muted);
+}
+.theme-toggle:hover { color: var(--text); }
+.ttx-strip { display: none; }
+
+/* ---------- Teletext theme ----------
+   Black screen, the eight teletext colours, square blocky type, and a page header strip.
+   Turned on by <html data-theme="teletext"> (see assets/theme.js). */
+:root[data-theme=teletext] {
+  color-scheme: dark;
+  --ttx-black: #000000; --ttx-red: #ff0000; --ttx-green: #00ff00; --ttx-yellow: #ffff00;
+  --ttx-blue: #0000ff; --ttx-magenta: #ff00ff; --ttx-cyan: #00ffff; --ttx-white: #ffffff;
+  --ttx-font: "Lucida Console", "DejaVu Sans Mono", Consolas, "Courier New", ui-monospace, monospace;
+  --bg: var(--ttx-black);
+  --surface: var(--ttx-black);
+  --text: var(--ttx-white);
+  --muted: var(--ttx-cyan);
+  --line: var(--ttx-blue);
+  --grid: #000080;
+  --accent: var(--ttx-yellow);
+  --pos: 0, 128, 255;   /* stays blue so the Partners "blue is winning" note holds */
+  --neg: 255, 0, 0;
+  --grey-line: #555555;
+  --chip: var(--ttx-black);
+  --error: var(--ttx-red);
+  --ok: var(--ttx-green);
+  --warn: var(--ttx-yellow);
+}
+[data-theme=teletext] body,
+[data-theme=teletext] select, [data-theme=teletext] input, [data-theme=teletext] button,
+[data-theme=teletext] #bump { font-family: var(--ttx-font); }
+[data-theme=teletext] body { font-weight: 700; letter-spacing: .02em; }
+[data-theme=teletext] *, [data-theme=teletext] *::before { border-radius: 0 !important; }
+
+/* Header: page number, name and clock across the top, then a coloured title block */
+[data-theme=teletext] .ttx-strip {
+  display: flex; gap: 2ch; max-width: 1100px; margin: 0 auto; padding: 4px 14px 0;
+  color: var(--ttx-white); white-space: nowrap; overflow: hidden; font-size: 15px;
+}
+[data-theme=teletext] .ttx-name { color: var(--ttx-yellow); }
+[data-theme=teletext] .ttx-clock { margin-left: auto; color: var(--ttx-yellow); }
+[data-theme=teletext] header.site { border-bottom: 0; }
+[data-theme=teletext] header .bar { padding-top: 6px; }
+[data-theme=teletext] .brand {
+  background: var(--ttx-blue); color: var(--ttx-yellow); padding: 2px 12px;
+  font-size: 26px; line-height: 1.1; letter-spacing: .12em; text-transform: uppercase;
+}
+[data-theme=teletext] .brand:hover { text-decoration: none; }
+[data-theme=teletext] .theme-toggle { background: var(--ttx-red); color: var(--ttx-white); border: 0; font-size: 14px; }
+[data-theme=teletext] .theme-toggle::after { content: " off"; }
+[data-theme=teletext] select { border: 0; background: var(--ttx-cyan); color: var(--ttx-black); }
+
+/* Tabs look like the coloured key links along the bottom of a teletext page */
+[data-theme=teletext] nav.tabs { gap: 2ch; padding-bottom: 4px; }
+[data-theme=teletext] nav.tabs a { padding: 6px 2px; border-bottom: 0; text-transform: uppercase; }
+[data-theme=teletext] nav.tabs a:nth-child(6n+1) { --k: var(--ttx-red); }
+[data-theme=teletext] nav.tabs a:nth-child(6n+2) { --k: var(--ttx-green); }
+[data-theme=teletext] nav.tabs a:nth-child(6n+3) { --k: var(--ttx-yellow); }
+[data-theme=teletext] nav.tabs a:nth-child(6n+4) { --k: var(--ttx-cyan); }
+[data-theme=teletext] nav.tabs a:nth-child(6n+5) { --k: var(--ttx-magenta); }
+[data-theme=teletext] nav.tabs a:nth-child(6n+6) { --k: var(--ttx-white); }
+[data-theme=teletext] nav.tabs a { color: var(--k); }
+[data-theme=teletext] nav.tabs a[aria-current=page] { background: var(--k); color: var(--ttx-black); padding: 6px 6px; }
+
+/* Headings: double-height style banners */
+[data-theme=teletext] h1 {
+  display: inline-block; background: var(--ttx-blue); color: var(--ttx-white);
+  padding: 2px 12px; font-size: 26px; text-transform: uppercase; letter-spacing: .08em;
+}
+[data-theme=teletext] h2 { color: var(--ttx-green); text-transform: uppercase; }
+[data-theme=teletext] .sub, [data-theme=teletext] .note { color: var(--ttx-cyan); }
+[data-theme=teletext] footer { color: var(--ttx-cyan); }
+
+/* Boxes lose their outlines: teletext pages are just coloured text on black */
+[data-theme=teletext] .scroll, [data-theme=teletext] .tile, [data-theme=teletext] .night,
+[data-theme=teletext] .card { border: 0; }
+[data-theme=teletext] .tile b { color: var(--ttx-yellow); }
+[data-theme=teletext] th { color: var(--ttx-yellow); font-weight: 700; }
+[data-theme=teletext] th, [data-theme=teletext] td { border-bottom-color: transparent; }
+[data-theme=teletext] tbody tr:nth-child(odd) td { color: var(--ttx-white); }
+[data-theme=teletext] tbody tr:nth-child(even) td { color: var(--ttx-cyan); }
+[data-theme=teletext] table.league td:nth-child(2) { color: var(--ttx-yellow); }
+[data-theme=teletext] table.league td.idx { color: var(--ttx-green); }
+[data-theme=teletext] table.grid-table td { border-color: #000080; }
+[data-theme=teletext] table.grid-table td i { color: inherit; opacity: .8; }
+
+/* Results */
+[data-theme=teletext] .night h2 { color: var(--ttx-black); background: var(--ttx-cyan); display: inline-block; padding: 0 6px; }
+[data-theme=teletext] .game { border-top-color: transparent; }
+[data-theme=teletext] .game .team { color: var(--ttx-green); }
+[data-theme=teletext] .game .score { color: var(--ttx-yellow); }
+
+/* Buttons and chips */
+[data-theme=teletext] button.save-img, [data-theme=teletext] .btn {
+  background: var(--ttx-black); border: 2px solid var(--ttx-white); color: var(--ttx-white);
+}
+[data-theme=teletext] .btn.primary { background: var(--ttx-green); border-color: var(--ttx-green); color: var(--ttx-black); }
+[data-theme=teletext] .chip { border-color: var(--ttx-blue); }
+[data-theme=teletext] .field input, [data-theme=teletext] .slot select,
+[data-theme=teletext] .slot input[type=text], [data-theme=teletext] .field select {
+  border: 2px solid var(--ttx-white); background: var(--ttx-black);
+}
+[data-theme=teletext] #bump .axis { fill: var(--ttx-cyan); }
+[data-theme=teletext] #bump .player.on .label { fill: var(--ttx-white); }
+.theme-toggle { white-space: nowrap; }
+@media (max-width: 600px) {
+  header .bar { gap: 8px; }
+  [data-theme=teletext] .brand { font-size: 20px; padding: 2px 8px; }
+  [data-theme=teletext] .theme-toggle { font-size: 12px; padding: 5px 7px; }
+  [data-theme=teletext] .theme-toggle::after { content: none; }
+  [data-theme=teletext] select { font-size: 13px; padding: 5px 4px; min-width: 0; }
+  [data-theme=teletext] h1 { font-size: 20px; padding: 2px 8px; }
+  [data-theme=teletext] .ttx-strip { font-size: 13px; }
+}
+[data-theme=teletext] table.grid-table td.self { background: #333333; }

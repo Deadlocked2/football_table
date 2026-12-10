@@ -89,13 +89,16 @@ def page(title, season, seasons, current, section, body, extra_head=""):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{e(title)} · {SITE_NAME}</title>
 <link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/theme.js"></script>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚽</text></svg>">
 {extra_head}
 </head>
 <body>
 <header class="site">
+  <div class="ttx-strip" aria-hidden="true"><span class="ttx-page">P100</span> <span class="ttx-name">{SITE_NAME}</span> <span class="ttx-clock"></span></div>
   <div class="bar">
     <a class="brand" href="/">{SITE_NAME}</a>
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false">Teletext</button>
     <label class="season-pick">
       <span class="sr">Season</span>
       <select id="season-select" data-section="{e(section)}">{options}</select>
