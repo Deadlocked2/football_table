@@ -44,14 +44,15 @@ A week that didn't happen can be filled with `NoGame*` rows. The `*` makes them 
 ```
 football_table/
 ├── code/
-│   ├── LatchTable.ipynb     league table -> outputs/table.png
-│   ├── Create_Stats.ipynb   player stats and bump charts -> outputs/bumpchart.*
+│   ├── LatchTable.ipynb     league table -> outputs/<season>/table.png
+│   ├── Create_Stats.ipynb   player stats and bump charts -> outputs/<season>/bumpchart.*
 │   └── Print_dates.ipynb    prints blank fixture dates to paste into a season CSV
 ├── data/
 │   ├── S1_results.csv ... S6_results.csv   one file per season
 │   ├── players.csv          regular players, for the website's name dropdowns
 │   └── aliases.csv          other names a regular has used -> the name the website shows
 ├── outputs/                 images, charts and CSVs the notebooks produce
+│   └── S5/, S6/ ...         one folder per season, made on the first run
 ├── site/                    the website (see site/SETUP.md)
 ├── archive/                 old notebooks kept for reference (not maintained)
 ├── requirements.txt
@@ -88,7 +89,7 @@ A normal week is 10 rows: 5 per team. Rows that have a date but no name or score
 ### Weekly routine
 
 1. Add the week's results to the current season CSV (fill in a blank fixture block, or add 10 rows).
-2. **LatchTable.ipynb**: set `season = "S6_results"` (or the current season) near the bottom of the cell and run it. It saves the table to `outputs/table.png`.
+2. **LatchTable.ipynb**: set `season = "S6_results"` (or the current season) near the bottom of the cell and run it. It saves the table to `outputs/<season>/table.png` (for example `outputs/S6/table.png`).
 3. **Create_Stats.ipynb**: set `SEASON` in the first code cell and run all cells. It shows:
    - who plays with whom (pairings, matrix, most and least frequent partners)
    - consecutive weeks played
@@ -96,7 +97,7 @@ A normal week is 10 rows: 5 per team. Rows that have a date but no name or score
    - ringer stats
    - win and loss streaks
    - best and worst partnership records
-   - bump charts of league position by gameweek, saved to `outputs/bumpchart.png`, `bumpchart.csv` and `bumpchart_t.csv`
+   - bump charts of league position by gameweek, saved to `outputs/<season>/` as `bumpchart.png`, `bumpchart.csv` and `bumpchart_t.csv`
 
    Settings in the first cell: `MIN_GAMES_TOGETHER`, `WEEKS_LOOKBACK` and `MARGIE` (keep this at 7 to match the table).
 4. **Print_dates.ipynb** (start of a season): prints each game date ten times (one per player) for the next 52 weeks, starting a week from today. Paste the output into the Date column of a new season CSV as the fixture template. Run it on a match day so the dates land on Thursdays.

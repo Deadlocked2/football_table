@@ -296,8 +296,11 @@ th[aria-sort] { color: var(--text); }
 [data-theme=teletext] .chip { border-color: var(--ttx-blue); }
 [data-theme=teletext] .field input, [data-theme=teletext] .slot select,
 [data-theme=teletext] .slot input[type=text], [data-theme=teletext] .field select {
-  border: 2px solid var(--ttx-white); background: var(--ttx-black);
+  border: 2px solid var(--ttx-white); background: var(--ttx-black); color: var(--ttx-white);
 }
+/* Player and team lists: white text on black, in the box and in the open list (was black on black) */
+[data-theme=teletext] .slot select option, [data-theme=teletext] .field select option,
+[data-theme=teletext] select.team-name option { background: var(--ttx-black); color: var(--ttx-white); }
 [data-theme=teletext] #bump .axis { fill: var(--ttx-cyan); }
 [data-theme=teletext] #bump .player.on .label { fill: var(--ttx-white); }
 .theme-toggle { white-space: nowrap; }
